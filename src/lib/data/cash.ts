@@ -22,6 +22,8 @@ export interface CashAdjustment {
   expectedBalance: number | null;
   informedBalance: number | null;
   note: string | null;
+  /** o ajuste também entra no saldo do mês do Painel */
+  inDashboard: boolean;
 }
 
 export interface WalletPosition {
@@ -61,6 +63,7 @@ interface AdjustmentRow {
   expected_balance: string | null;
   informed_balance: string | null;
   note: string | null;
+  in_dashboard: boolean;
 }
 
 function toAdjustment(r: AdjustmentRow): CashAdjustment {
@@ -73,6 +76,7 @@ function toAdjustment(r: AdjustmentRow): CashAdjustment {
     expectedBalance: r.expected_balance === null ? null : Number(r.expected_balance),
     informedBalance: r.informed_balance === null ? null : Number(r.informed_balance),
     note: r.note,
+    inDashboard: r.in_dashboard,
   };
 }
 
@@ -89,7 +93,8 @@ export async function getCashPosition(familyId: string): Promise<CashPosition> {
   const [items, adjustmentRows, variableRows] = await Promise.all([
     listFixedItems(familyId),
     sql<AdjustmentRow[]>`
-      select id, wallet, kind, adjust_date, amount, expected_balance, informed_balance, note
+      select id, wallet, kind, adjust_date, amount, expected_balance, informed_balance, note,
+             in_dashboard
       from fin_family.cash_adjustments
       where family_id = ${familyId}
       order by adjust_date desc, created_at desc
@@ -168,6 +173,7 @@ export async function reconcileWallet(data: {
   wallet: Wallet;
   informed: number;
   note: string | null;
+  inDashboard: boolean;
   createdBy: string;
 }) {
   const position = await getCashPosition(data.familyId);
@@ -178,10 +184,12 @@ export async function reconcileWallet(data: {
 
   await sql`
     insert into fin_family.cash_adjustments
-      (family_id, wallet, kind, adjust_date, amount, expected_balance, informed_balance, note, created_by)
+      (family_id, wallet, kind, adjust_date, amount, expected_balance, informed_balance, note,
+       in_dashboard, created_by)
     values (
       ${data.familyId}, ${data.wallet}, ${kind}, ${position.today}, ${delta},
-      ${current.balance}, ${informed}, ${data.note}, ${data.createdBy}
+      ${current.balance}, ${informed}, ${data.note},
+      ${data.inDashboard && kind !== "opening"}, ${data.createdBy}
     )
   `;
   return { delta, kind };
@@ -192,14 +200,15 @@ export async function addManualAdjustment(data: {
   wallet: Wallet;
   amount: number;
   note: string;
+  inDashboard: boolean;
   createdBy: string;
 }) {
   await sql`
     insert into fin_family.cash_adjustments
-      (family_id, wallet, kind, adjust_date, amount, note, created_by)
+      (family_id, wallet, kind, adjust_date, amount, note, in_dashboard, created_by)
     values (
       ${data.familyId}, ${data.wallet}, 'manual', ${todayISO()}, ${round2(data.amount)},
-      ${data.note}, ${data.createdBy}
+      ${data.note}, ${data.inDashboard}, ${data.createdBy}
     )
   `;
 }
@@ -209,4 +218,54 @@ export async function removeAdjustment(familyId: string, id: string) {
     delete from fin_family.cash_adjustments
     where family_id = ${familyId} and id = ${id}
   `;
+}
+
+/**
+ * Leva (ou tira) um ajuste do saldo do mês no Painel. O saldo do Caixa não muda:
+ * ele já conta todos os ajustes. O saldo inicial nunca vai para o Painel, porque
+ * não é receita nem despesa do mês.
+ */
+export async function setAdjustmentInDashboard(familyId: string, id: string, value: boolean) {
+  await sql`
+    update fin_family.cash_adjustments
+    set in_dashboard = ${value}
+    where family_id = ${familyId} and id = ${id} and kind <> 'opening'
+  `;
+}
+
+export interface MonthAdjustments {
+  cash: { income: number; expense: number };
+  benefit: { income: number; expense: number };
+}
+
+/**
+ * Ajustes de caixa marcados para o Painel, por mês (AAAA-MM-01) e carteira:
+ * positivo conta como receita do mês, negativo como despesa.
+ */
+export async function getDashboardAdjustments(
+  familyId: string,
+  fromMonth: string,
+  toMonth: string,
+): Promise<Record<string, MonthAdjustments>> {
+  const rows = await sql<{ ym: string; wallet: Wallet; income: number; expense: number }[]>`
+    select to_char(adjust_date, 'YYYY-MM') as ym, wallet,
+           coalesce(sum(amount) filter (where amount > 0), 0)::float8 as income,
+           coalesce(-sum(amount) filter (where amount < 0), 0)::float8 as expense
+    from fin_family.cash_adjustments
+    where family_id = ${familyId}
+      and in_dashboard = true
+      and adjust_date >= ${fromMonth}::date
+      and adjust_date < (${toMonth}::date + interval '1 month')
+    group by 1, 2
+  `;
+  const result: Record<string, MonthAdjustments> = {};
+  for (const r of rows) {
+    const month = (result[`${r.ym}-01`] ??= {
+      cash: { income: 0, expense: 0 },
+      benefit: { income: 0, expense: 0 },
+    });
+    month[r.wallet].income += Number(r.income);
+    month[r.wallet].expense += Number(r.expense);
+  }
+  return result;
 }

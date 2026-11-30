@@ -27,6 +27,9 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  // sem zoom: no iPhone o navegador dava zoom ao tocar nos campos e a tela ficava ampliada
+  maximumScale: 1,
+  userScalable: false,
   viewportFit: "cover",
   themeColor: "#ffffff",
   colorScheme: "light",

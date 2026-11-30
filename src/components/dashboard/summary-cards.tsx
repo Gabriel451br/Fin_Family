@@ -8,6 +8,7 @@ export function SummaryCards({
   currency,
   isCurrent,
   isFuture,
+  cashAdjustment = 0,
 }: {
   income: number;
   expense: number;
@@ -15,6 +16,7 @@ export function SummaryCards({
   currency: string;
   isCurrent: boolean;
   isFuture: boolean;
+  cashAdjustment?: number;
 }) {
   const caption = isFuture
     ? "Ainda não aconteceu — veja a projeção abaixo"
@@ -42,6 +44,16 @@ export function SummaryCards({
           ) : null}
           {caption}
         </p>
+        {cashAdjustment !== 0 && (
+          <p className="mt-1 text-xs text-slate-500">
+            Inclui ajuste de caixa de{" "}
+            <span className="font-medium text-slate-700">
+              {cashAdjustment < 0 ? "−" : "+"}
+              {formatCurrency(Math.abs(cashAdjustment), currency)}
+            </span>{" "}
+            (conciliação)
+          </p>
+        )}
       </div>
 
       <div className="grid grid-cols-2 gap-3">

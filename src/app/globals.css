@@ -8,6 +8,19 @@
  * continuava escuro, tornando o conteúdo ilegível no modo escuro do SO.
  */
 
+/*
+ * Itens de grid podem ter largura mínima "automática"; campos de data no
+ * iPhone têm largura própria grande e passavam por cima do vizinho.
+ */
+.grid > * {
+  min-width: 0;
+}
+
+input[type="date"] {
+  min-width: 0;
+  max-width: 100%;
+}
+
 @theme inline {
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);

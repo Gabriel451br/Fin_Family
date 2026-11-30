@@ -9,6 +9,7 @@ import {
   addManualAdjustment,
   reconcileWallet,
   removeAdjustment,
+  setAdjustmentInDashboard,
 } from "@/lib/data/cash";
 import type { Wallet } from "@/lib/finance";
 
@@ -40,6 +41,7 @@ export async function reconcileAction(formData: FormData): Promise<ActionResult>
       wallet,
       informed,
       note: readNote(formData.get("note")),
+      inDashboard: formData.get("in_dashboard") === "on",
       createdBy: user.id,
     });
   } catch (err) {
@@ -70,6 +72,7 @@ export async function manualAdjustAction(formData: FormData): Promise<ActionResu
       wallet,
       amount,
       note,
+      inDashboard: formData.get("in_dashboard") === "on",
       createdBy: user.id,
     });
   } catch (err) {
@@ -84,6 +87,22 @@ export async function removeAdjustmentAction(id: string): Promise<ActionResult> 
   try {
     requirePermission(member, "manage_accounts");
     await removeAdjustment(member.family_id, id);
+  } catch (err) {
+    return actionError(err);
+  }
+  refresh();
+  return { ok: true };
+}
+
+/** Botão "Levar para o Painel": a diferença passa a contar no saldo do mês (ou deixa de contar). */
+export async function setAdjustmentInDashboardAction(
+  id: string,
+  value: boolean,
+): Promise<ActionResult> {
+  const { member } = await requireCurrentMember();
+  try {
+    requirePermission(member, "manage_accounts");
+    await setAdjustmentInDashboard(member.family_id, id, value);
   } catch (err) {
     return actionError(err);
   }

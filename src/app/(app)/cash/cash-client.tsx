@@ -10,7 +10,12 @@ import { cn } from "@/lib/cn";
 import { formatCurrency, formatDayMonth, parseMoney } from "@/lib/format";
 import { WALLET_LABELS, type Wallet } from "@/lib/finance";
 import type { AdjustmentKind, CashAdjustment, CashPosition } from "@/lib/data/cash";
-import { manualAdjustAction, reconcileAction, removeAdjustmentAction } from "./actions";
+import {
+  manualAdjustAction,
+  reconcileAction,
+  removeAdjustmentAction,
+  setAdjustmentInDashboardAction,
+} from "./actions";
 
 const KIND_LABELS: Record<AdjustmentKind, string> = {
   opening: "Saldo inicial",
@@ -34,6 +39,11 @@ export function CashClient({
 }) {
   const [wallet, setWallet] = useState<Wallet | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  async function toggleDashboard(a: CashAdjustment) {
+    const result = await setAdjustmentInDashboardAction(a.id, !a.inDashboard);
+    setError(result.error ?? null);
+  }
 
   async function remove(a: CashAdjustment) {
     if (!confirm("Desfazer este ajuste? O saldo do app volta ao valor anterior.")) return;
@@ -85,6 +95,24 @@ export function CashClient({
                       : ""}
                   </p>
                   {a.note && <p className="mt-0.5 text-xs text-slate-600">{a.note}</p>}
+                  {a.kind !== "opening" && a.amount !== 0 && (
+                    <div className="mt-1.5 flex items-center gap-2">
+                      {a.inDashboard && (
+                        <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-[#1c5cab]">
+                          No saldo do mês
+                        </span>
+                      )}
+                      {canManage && (
+                        <button
+                          type="button"
+                          onClick={() => toggleDashboard(a)}
+                          className="text-xs font-medium text-blue-700 hover:underline"
+                        >
+                          {a.inDashboard ? "Tirar do Painel" : "Levar para o Painel"}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
                 <span
                   className={cn(
@@ -344,6 +372,25 @@ function AdjustForm({
             <MoneyInput id="amount" name="amount" size="lg" required />
           </div>
         </>
+      )}
+
+      {(mode === "manual" || data.hasAdjustments) && (
+        <label className="flex items-start gap-3 rounded-lg border border-slate-200 p-3">
+          <input
+            type="checkbox"
+            name="in_dashboard"
+            className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+          />
+          <span>
+            <span className="block text-sm font-medium text-slate-900">
+              Levar para o saldo do mês no Painel
+            </span>
+            <span className="block text-xs text-slate-500">
+              A diferença entra no Painel como ajuste de caixa (receita se positiva, despesa se
+              negativa). Dá para mudar depois no histórico.
+            </span>
+          </span>
+        </label>
       )}
 
       <div>

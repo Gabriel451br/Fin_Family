@@ -113,6 +113,8 @@ Cinco telas, pensadas para o celular:
   **Conferir saldo** você informa o saldo real do banco/vale: o app mostra a
   diferença e a registra como ajuste (na primeira vez vira o *saldo inicial*).
   Também há **ajuste manual** (+/−, com motivo) e histórico com opção de desfazer.
+  Em cada ajuste, **Levar para o Painel** faz a diferença entrar no saldo do mês como
+  *ajuste de caixa* (receita se positiva, despesa se negativa); o saldo do Caixa não muda.
   Fica na tabela `fin_family.cash_adjustments`, sem mexer em receitas/despesas.
 - **Investimentos** (menu *Mais*) — fase 1: reserva e aplicações de renda fixa
   pós-fixada (CDB, LCI, LCA a % do CDI). O valor é **estimado por marcação na
