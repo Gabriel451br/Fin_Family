@@ -114,6 +114,15 @@ Cinco telas, pensadas para o celular:
   diferença e a registra como ajuste (na primeira vez vira o *saldo inicial*).
   Também há **ajuste manual** (+/−, com motivo) e histórico com opção de desfazer.
   Fica na tabela `fin_family.cash_adjustments`, sem mexer em receitas/despesas.
+- **Investimentos** (menu *Mais*) — fase 1: reserva e aplicações de renda fixa
+  pós-fixada (CDB, LCI, LCA a % do CDI). O valor é **estimado por marcação na
+  curva** (CDI diário do Banco Central × % contratado sobre os aportes; sempre
+  rotulado como estimativa). Mostra saldo bruto e líquido estimado (IR regressivo
+  e IOF; LCI/LCA isentas), rendimento, quanto rendeu contra o CDI, quantos meses
+  de despesas a reserva cobre e uma projeção de 3/6/12 meses. *Informar saldo
+  real* recalibra a estimativa com o saldo do banco. Indicadores (Selic, CDI,
+  IPCA 12m) vêm da API pública do Banco Central e ficam em cache em
+  `fin_family.market_rates`. Cálculo em `src/lib/investments.ts`.
 - **Aviso de vencimento** — no topo do Painel aparecem as contas a pagar à mão
   que já venceram ou vencem em até 3 dias.
 - **Orçamento** — limite mensal por categoria de despesa, com a projeção do mês.

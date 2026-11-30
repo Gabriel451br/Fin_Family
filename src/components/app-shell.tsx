@@ -13,6 +13,7 @@ import {
   Settings,
   MoreHorizontal,
   Landmark,
+  TrendingUp,
   X,
   LogOut,
 } from "lucide-react";
@@ -34,6 +35,7 @@ const MAIN_NAV: NavItem[] = [
 
 const MORE_NAV: NavItem[] = [
   { href: "/cash", label: "Caixa e conciliação", icon: Landmark },
+  { href: "/investments", label: "Investimentos", icon: TrendingUp },
   { href: "/categories", label: "Categorias", icon: Tags },
   { href: "/family", label: "Família", icon: Users },
   { href: "/settings", label: "Configurações", icon: Settings },

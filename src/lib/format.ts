@@ -107,3 +107,11 @@ export function formatDayMonth(value: string) {
     .format(utcDate(value))
     .replace(".", "");
 }
+
+/** Percentual com vírgula, ex: 13,65%. */
+export function formatPercent(value: number, digits = 2) {
+  return `${new Intl.NumberFormat("pt-BR", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(Number.isFinite(value) ? value : 0)}%`;
+}

@@ -1,0 +1,416 @@
+import { sql } from "@/lib/db/client";
+import { addMonthsISO, currentMonthStartISO, todayISO } from "@/lib/format";
+import {
+  accumulate,
+  annualizeDaily,
+  projectBalance,
+  valueInvestment,
+  type CdiPoint,
+  type Checkpoint,
+  type InvestmentKind,
+  type Movement,
+  type Valuation,
+} from "@/lib/investments";
+import { getDashboardData } from "@/lib/data/dashboard";
+
+/* ----------------------------- indicadores (BCB) ----------------------------- */
+
+// Séries públicas do Banco Central (SGS), sem chave de API.
+const BCB = "https://api.bcb.gov.br/dados/serie/bcdata.sgs";
+const SGS_CDI_DAILY = 12; // CDI, % ao dia
+const SGS_SELIC_META = 432; // meta Selic, % ao ano
+const SGS_IPCA_MONTHLY = 433; // IPCA, variação mensal %
+
+interface SgsPoint {
+  data: string; // dd/mm/aaaa
+  valor: string;
+}
+
+const isoFromBr = (d: string) => `${d.slice(6, 10)}-${d.slice(3, 5)}-${d.slice(0, 2)}`;
+const brFromIso = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
+
+async function fetchSgs(path: string): Promise<SgsPoint[]> {
+  const res = await fetch(`${BCB}.${path}${path.includes("?") ? "&" : "?"}formato=json`, {
+    signal: AbortSignal.timeout(8000),
+    headers: { Accept: "application/json" },
+  });
+  if (!res.ok) throw new Error(`BCB respondeu ${res.status}`);
+  return (await res.json()) as SgsPoint[];
+}
+
+async function saveSeries(series: string, points: SgsPoint[]) {
+  const rows = points
+    .map((p) => ({ series, ref_date: isoFromBr(p.data), value: Number(p.valor) }))
+    .filter((r) => Number.isFinite(r.value));
+  if (rows.length === 0) return;
+  await sql`
+    insert into fin_family.market_rates ${sql(rows, "series", "ref_date", "value")}
+    on conflict (series, ref_date) do update set value = excluded.value, fetched_at = now()
+  `;
+}
+
+/**
+ * Mantém o cache de CDI/Selic/IPCA em dia. Só consulta o Banco Central se o
+ * cache estiver velho (6h) ou não cobrir a data inicial pedida. Nunca lança
+ * erro: se o BCB falhar, o app segue com o último valor conhecido.
+ */
+export async function syncMarketRates(neededFrom: string): Promise<{ ok: boolean }> {
+  try {
+    const [info] = await sql<
+      { mn: string | null; mx: string | null; recent: boolean | null }[]
+    >`
+      select min(ref_date) as mn, max(ref_date) as mx,
+             (max(fetched_at) > now() - interval '6 hours') as recent
+      from fin_family.market_rates where series = 'cdi_daily'
+    `;
+    // o cache cobre o pedido se o 1º CDI guardado é de até 7 dias depois da data inicial
+    // (a 1ª data de CDI cai no dia útil seguinte ao aporte)
+    const limit = new Date(Date.parse(`${neededFrom}T00:00:00Z`) + 7 * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    const covers = Boolean(info?.mn && info.mn <= limit);
+    if (covers && info?.recent) return { ok: true };
+
+    const startFrom = covers && info?.mx ? info.mx : neededFrom;
+    const today = todayISO();
+    const [cdi, selic, ipca] = await Promise.all([
+      fetchSgs(
+        `${SGS_CDI_DAILY}/dados?dataInicial=${brFromIso(startFrom)}&dataFinal=${brFromIso(today)}`,
+      ),
+      fetchSgs(`${SGS_SELIC_META}/dados/ultimos/5`),
+      fetchSgs(`${SGS_IPCA_MONTHLY}/dados/ultimos/14`),
+    ]);
+    await Promise.all([
+      saveSeries("cdi_daily", cdi),
+      saveSeries("selic_meta", selic),
+      saveSeries("ipca_monthly", ipca),
+    ]);
+    return { ok: true };
+  } catch {
+    return { ok: false };
+  }
+}
+
+async function getCdiSeries(from: string): Promise<CdiPoint[]> {
+  const rows = await sql<{ ref_date: string; value: string }[]>`
+    select ref_date, value from fin_family.market_rates
+    where series = 'cdi_daily' and ref_date >= ${from}::date
+    order by ref_date asc
+  `;
+  return rows.map((r) => ({ date: r.ref_date, rate: Number(r.value) }));
+}
+
+export interface Indicators {
+  /** meta Selic atual, % a.a. */
+  selic: number | null;
+  /** CDI anualizado, % a.a. */
+  cdiAnnual: number | null;
+  cdiDate: string | null;
+  /** IPCA acumulado nos últimos 12 meses, % */
+  ipca12m: number | null;
+}
+
+async function getIndicators(): Promise<Indicators> {
+  const [selic] = await sql<{ value: string }[]>`
+    select value from fin_family.market_rates
+    where series = 'selic_meta' and ref_date <= current_date
+    order by ref_date desc limit 1
+  `;
+  const [cdi] = await sql<{ ref_date: string; value: string }[]>`
+    select ref_date, value from fin_family.market_rates
+    where series = 'cdi_daily' order by ref_date desc limit 1
+  `;
+  const ipca = await sql<{ value: string }[]>`
+    select value from fin_family.market_rates
+    where series = 'ipca_monthly' order by ref_date desc limit 12
+  `;
+  return {
+    selic: selic ? Number(selic.value) : null,
+    cdiAnnual: cdi ? annualizeDaily(Number(cdi.value)) : null,
+    cdiDate: cdi?.ref_date ?? null,
+    ipca12m: ipca.length === 12 ? accumulate(ipca.map((r) => Number(r.value))) : null,
+  };
+}
+
+/* ------------------------------- aplicações ------------------------------- */
+
+interface InvestmentRow {
+  id: string;
+  name: string;
+  institution: string | null;
+  kind: InvestmentKind;
+  rate: string;
+  liquidity: "daily" | "maturity";
+  start_date: string;
+  maturity_date: string | null;
+  is_emergency: boolean;
+  tax_exempt: boolean;
+}
+
+export interface InvestmentView {
+  id: string;
+  name: string;
+  institution: string | null;
+  kind: InvestmentKind;
+  ratePct: number;
+  liquidity: "daily" | "maturity";
+  startDate: string;
+  maturityDate: string | null;
+  isEmergency: boolean;
+  taxExempt: boolean;
+  /** rendimento anual efetivo estimado com o CDI de hoje, % a.a. */
+  annualPct: number | null;
+  valuation: Valuation;
+  movements: Movement[];
+  checkpoint: Checkpoint | null;
+}
+
+export interface InvestmentsOverview {
+  today: string;
+  items: InvestmentView[];
+  totals: {
+    gross: number;
+    net: number;
+    principal: number;
+    gain: number;
+    gainPct: number;
+    pctOfCdi: number | null;
+  };
+  reserve: {
+    hasReserve: boolean;
+    net: number;
+    /** despesa mensal média dos últimos meses fechados */
+    monthlyExpense: number;
+    /** meses de despesa cobertos pela reserva (líquida) */
+    coverageMonths: number | null;
+  };
+  projection: Array<{ months: number; gross: number }>;
+  indicators: Indicators;
+  ratesStale: boolean;
+}
+
+export async function getInvestmentsOverview(familyId: string): Promise<InvestmentsOverview> {
+  const today = todayISO();
+
+  const [rows, moveRows, checkRows] = await Promise.all([
+    sql<InvestmentRow[]>`
+      select id, name, institution, kind, rate, liquidity, start_date, maturity_date,
+             is_emergency, tax_exempt
+      from fin_family.investments
+      where family_id = ${familyId} and is_active = true
+      order by is_emergency desc, start_date asc, name asc
+    `,
+    sql<
+      { id: string; investment_id: string; move_date: string; kind: "deposit" | "withdrawal"; amount: string; note: string | null }[]
+    >`
+      select id, investment_id, move_date, kind, amount, note
+      from fin_family.investment_movements
+      where family_id = ${familyId}
+      order by move_date asc, created_at asc
+    `,
+    sql<{ id: string; investment_id: string; check_date: string; gross_balance: string }[]>`
+      select distinct on (investment_id) id, investment_id, check_date, gross_balance
+      from fin_family.investment_checkpoints
+      where family_id = ${familyId}
+      order by investment_id, check_date desc
+    `,
+  ]);
+
+  const earliest = rows.reduce((min, r) => (r.start_date < min ? r.start_date : min), today);
+  // pede o CDI desde um dia antes do primeiro aporte
+  const syncFrom = earliest < today ? earliest : addMonthsISO(currentMonthStartISO(), -1);
+  const sync = await syncMarketRates(syncFrom);
+  const [cdi, indicators, dash] = await Promise.all([
+    getCdiSeries(syncFrom),
+    getIndicators(),
+    getDashboardData(familyId, currentMonthStartISO()),
+  ]);
+
+  const lastCdiDaily = cdi.length ? cdi[cdi.length - 1].rate : null;
+
+  const items: InvestmentView[] = rows.map((r) => {
+    const movements: Movement[] = moveRows
+      .filter((m) => m.investment_id === r.id)
+      .map((m) => ({
+        id: m.id,
+        date: m.move_date,
+        kind: m.kind,
+        amount: Number(m.amount),
+        note: m.note,
+      }));
+    const c = checkRows.find((x) => x.investment_id === r.id);
+    const checkpoint: Checkpoint | null = c
+      ? { id: c.id, date: c.check_date, grossBalance: Number(c.gross_balance) }
+      : null;
+    const ratePct = Number(r.rate);
+    return {
+      id: r.id,
+      name: r.name,
+      institution: r.institution,
+      kind: r.kind,
+      ratePct,
+      liquidity: r.liquidity,
+      startDate: r.start_date,
+      maturityDate: r.maturity_date,
+      isEmergency: r.is_emergency,
+      taxExempt: r.tax_exempt,
+      annualPct: lastCdiDaily === null ? null : annualizeDaily(lastCdiDaily, ratePct),
+      valuation: valueInvestment({
+        movements,
+        checkpoint,
+        cdi,
+        ratePct,
+        taxExempt: r.tax_exempt,
+        asOf: today,
+      }),
+      movements,
+      checkpoint,
+    };
+  });
+
+  const sum = (f: (i: InvestmentView) => number) => items.reduce((s, i) => s + f(i), 0);
+  const principal = sum((i) => i.valuation.principal);
+  const gain = sum((i) => i.valuation.gain);
+  const benchGain = sum((i) => i.valuation.benchGain);
+
+  // despesa mensal média dos 3 últimos meses fechados (cai para a projeção do mês se não há histórico)
+  const closed = dash.series.slice(2, 5).map((p) => p.expense).filter((v) => v > 0);
+  const monthlyExpense = closed.length
+    ? closed.reduce((s, v) => s + v, 0) / closed.length
+    : dash.projection.expensePlanned;
+  const reserveItems = items.filter((i) => i.isEmergency);
+  const reserveNet = reserveItems.reduce((s, i) => s + i.valuation.net, 0);
+
+  const projection = [3, 6, 12].map((months) => ({
+    months,
+    gross: items.reduce(
+      (s, i) => s + (i.annualPct === null ? i.valuation.gross : projectBalance(i.valuation.gross, i.annualPct, months)),
+      0,
+    ),
+  }));
+
+  return {
+    today,
+    items,
+    totals: {
+      gross: sum((i) => i.valuation.gross),
+      net: sum((i) => i.valuation.net),
+      principal,
+      gain,
+      gainPct: principal > 0 ? (gain / principal) * 100 : 0,
+      pctOfCdi: benchGain > 0.005 ? (gain / benchGain) * 100 : null,
+    },
+    reserve: {
+      hasReserve: reserveItems.length > 0,
+      net: reserveNet,
+      monthlyExpense,
+      coverageMonths: monthlyExpense > 0 ? reserveNet / monthlyExpense : null,
+    },
+    projection,
+    indicators,
+    ratesStale: !sync.ok || cdi.length === 0,
+  };
+}
+
+/* --------------------------------- gravação -------------------------------- */
+
+export interface InvestmentInput {
+  name: string;
+  institution: string | null;
+  kind: InvestmentKind;
+  ratePct: number;
+  liquidity: "daily" | "maturity";
+  startDate: string;
+  maturityDate: string | null;
+  isEmergency: boolean;
+  taxExempt: boolean;
+}
+
+export async function createInvestment(
+  familyId: string,
+  createdBy: string,
+  input: InvestmentInput,
+  initialAmount: number,
+) {
+  const [row] = await sql<{ id: string }[]>`
+    insert into fin_family.investments
+      (family_id, name, institution, kind, indexer, rate, liquidity, start_date, maturity_date,
+       is_emergency, tax_exempt, created_by)
+    values (
+      ${familyId}, ${input.name}, ${input.institution}, ${input.kind}, 'cdi_pct', ${input.ratePct},
+      ${input.liquidity}, ${input.startDate}, ${input.maturityDate}, ${input.isEmergency},
+      ${input.taxExempt}, ${createdBy}
+    )
+    returning id
+  `;
+  if (initialAmount > 0) {
+    await sql`
+      insert into fin_family.investment_movements
+        (family_id, investment_id, move_date, kind, amount, note, created_by)
+      values (${familyId}, ${row.id}, ${input.startDate}, 'deposit', ${initialAmount}, 'Saldo inicial', ${createdBy})
+    `;
+  }
+}
+
+export async function updateInvestment(familyId: string, id: string, input: InvestmentInput) {
+  await sql`
+    update fin_family.investments
+    set name = ${input.name}, institution = ${input.institution}, kind = ${input.kind},
+        rate = ${input.ratePct}, liquidity = ${input.liquidity}, maturity_date = ${input.maturityDate},
+        is_emergency = ${input.isEmergency}, tax_exempt = ${input.taxExempt}
+    where family_id = ${familyId} and id = ${id}
+  `;
+}
+
+export async function removeInvestment(familyId: string, id: string) {
+  await sql`delete from fin_family.investments where family_id = ${familyId} and id = ${id}`;
+}
+
+async function assertOwned(familyId: string, investmentId: string) {
+  const [row] = await sql<{ id: string }[]>`
+    select id from fin_family.investments where id = ${investmentId} and family_id = ${familyId}
+  `;
+  if (!row) throw new Error("Aplicação não encontrada.");
+}
+
+export async function addMovement(data: {
+  familyId: string;
+  investmentId: string;
+  date: string;
+  kind: "deposit" | "withdrawal";
+  amount: number;
+  note: string | null;
+  createdBy: string;
+}) {
+  await assertOwned(data.familyId, data.investmentId);
+  await sql`
+    insert into fin_family.investment_movements
+      (family_id, investment_id, move_date, kind, amount, note, created_by)
+    values (${data.familyId}, ${data.investmentId}, ${data.date}, ${data.kind}, ${data.amount}, ${data.note}, ${data.createdBy})
+  `;
+}
+
+export async function removeMovement(familyId: string, id: string) {
+  await sql`delete from fin_family.investment_movements where family_id = ${familyId} and id = ${id}`;
+}
+
+export async function saveCheckpoint(data: {
+  familyId: string;
+  investmentId: string;
+  date: string;
+  grossBalance: number;
+  createdBy: string;
+}) {
+  await assertOwned(data.familyId, data.investmentId);
+  await sql`
+    insert into fin_family.investment_checkpoints
+      (family_id, investment_id, check_date, gross_balance, created_by)
+    values (${data.familyId}, ${data.investmentId}, ${data.date}, ${data.grossBalance}, ${data.createdBy})
+    on conflict (investment_id, check_date)
+    do update set gross_balance = excluded.gross_balance, created_by = excluded.created_by
+  `;
+}
+
+export async function removeCheckpoint(familyId: string, id: string) {
+  await sql`delete from fin_family.investment_checkpoints where family_id = ${familyId} and id = ${id}`;
+}
