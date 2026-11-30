@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { formatCurrency } from "@/lib/format";
 import { WALLET_LABELS } from "@/lib/finance";
 import type { DashboardData } from "@/lib/data/dashboard";
@@ -40,6 +41,12 @@ export function WalletsCard({
           );
         })}
       </div>
+      <Link
+        href="/cash"
+        className="mt-3 inline-block text-xs font-medium text-blue-700 hover:underline"
+      >
+        Conferir saldo real e ajustar o caixa →
+      </Link>
       {wallets.benefit.income === 0 && wallets.benefit.expense === 0 && (
         <p className="mt-3 text-xs text-slate-500">
           Para separar o vale, marque a receita como <strong>VA/VR</strong> em Contas (receitas

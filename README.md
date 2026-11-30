@@ -108,6 +108,12 @@ Cinco telas, pensadas para o celular:
   - **VA/VR**: nas receitas fixas e nos lançamentos escolha se é *Dinheiro* ou
     *VA/VR*; o Painel mostra o saldo total e, separado, o saldo de dinheiro e o
     de vale.
+- **Caixa e conciliação** (menu *Mais*) — saldo esperado de *Dinheiro* e de *VA/VR*
+  (tudo que já aconteceu até hoje + ajustes) e previsão até o fim do mês. Em
+  **Conferir saldo** você informa o saldo real do banco/vale: o app mostra a
+  diferença e a registra como ajuste (na primeira vez vira o *saldo inicial*).
+  Também há **ajuste manual** (+/−, com motivo) e histórico com opção de desfazer.
+  Fica na tabela `fin_family.cash_adjustments`, sem mexer em receitas/despesas.
 - **Aviso de vencimento** — no topo do Painel aparecem as contas a pagar à mão
   que já venceram ou vencem em até 3 dias.
 - **Orçamento** — limite mensal por categoria de despesa, com a projeção do mês.
