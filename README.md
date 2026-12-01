@@ -137,7 +137,22 @@ CDI de cada dia (a variação da Selic/CDI entra na conta). O valor é **estimad
 curva** (sempre rotulado assim); *Informar saldo real* recalibra com o saldo do banco. Mostra
 saldo bruto e líquido estimado (IR regressivo e IOF; LCI/LCA isentas), rendimento, % do CDI,
 cobertura da reserva em meses de despesa e projeção de 3/6/12 meses. Selic, CDI e IPCA vêm da
-API pública do Banco Central (cache em `market_rates`). Cálculo em `src/lib/investments.ts`.
+API pública do Banco Central (cache em `market_rates`, atualizado em segundo plano para a tela
+não esperar). Cálculo em `src/lib/investments.ts`.
+
+### Renda variável (aba dentro de Investimentos)
+Ações, FIIs, ETFs e BDRs a partir das **compras e vendas** que você registra (código, data,
+quantidade, preço e taxas). O app calcula **posição, preço médio (com taxas), valor de mercado,
+resultado, variação do dia** e o lucro já realizado nas vendas, e mostra o **Ibovespa** e a
+divisão do patrimônio entre renda fixa e renda variável. Ao registrar um ativo novo, o código é
+conferido na bolsa; vendas acima do que se tinha na data são recusadas.
+
+**Cotações:** não existe API oficial gratuita da B3 em tempo real, então o app usa a
+[brapi.dev](https://brapi.dev) (dados da B3), se a variável de ambiente `BRAPI_TOKEN` estiver
+definida na Vercel (chave grátis no site), e o **Yahoo Finance** (sem chave) para o resto. As
+cotações ficam em cache (`market_quotes`): 10 min durante o pregão e 6 h fora dele, atualizadas
+em segundo plano; o botão *Atualizar cotações* força a busca. Podem ter atraso e não são oficiais.
+Tabelas: `equity_trades`, `market_quotes`. Cálculo em `src/lib/equities.ts`.
 
 ### Mais
 Categorias (a lista personalizada), família (convites e permissões) e configurações.

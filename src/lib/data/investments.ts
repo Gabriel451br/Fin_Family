@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { sql } from "@/lib/db/client";
 import { addMonthsISO, currentMonthStartISO, todayISO } from "@/lib/format";
 import {
@@ -31,7 +32,7 @@ const brFromIso = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0
 
 async function fetchSgs(path: string): Promise<SgsPoint[]> {
   const res = await fetch(`${BCB}.${path}${path.includes("?") ? "&" : "?"}formato=json`, {
-    signal: AbortSignal.timeout(8000),
+    signal: AbortSignal.timeout(6000),
     headers: { Accept: "application/json" },
   });
   if (!res.ok) throw new Error(`BCB respondeu ${res.status}`);
@@ -49,18 +50,45 @@ async function saveSeries(series: string, points: SgsPoint[]) {
   `;
 }
 
+/** Busca no Banco Central e grava no cache. Lança erro se o BCB falhar. */
+async function pullMarketRates(startFrom: string) {
+  const today = todayISO();
+  const selicFrom = new Date(Date.parse(`${today}T00:00:00Z`) - 40 * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+  const [cdi, selic, ipca] = await Promise.all([
+    fetchSgs(
+      `${SGS_CDI_DAILY}/dados?dataInicial=${brFromIso(startFrom)}&dataFinal=${brFromIso(today)}`,
+    ),
+    // só até hoje: a série da Selic meta também traz datas futuras já programadas
+    fetchSgs(
+      `${SGS_SELIC_META}/dados?dataInicial=${brFromIso(selicFrom)}&dataFinal=${brFromIso(today)}`,
+    ),
+    fetchSgs(`${SGS_IPCA_MONTHLY}/dados/ultimos/14`),
+  ]);
+  await Promise.all([
+    saveSeries("cdi_daily", cdi),
+    saveSeries("selic_meta", selic),
+    saveSeries("ipca_monthly", ipca),
+  ]);
+}
+
 /**
- * Mantém o cache de CDI/Selic/IPCA em dia. Só consulta o Banco Central se o
- * cache estiver velho (6h) ou não cobrir a data inicial pedida. Nunca lança
- * erro: se o BCB falhar, o app segue com o último valor conhecido.
+ * Mantém o cache de CDI/Selic/IPCA em dia sem travar a tela:
+ * - se o cache já cobre a data inicial e está velho (6h), atualiza em segundo plano, depois
+ *   de a página ser enviada;
+ * - só espera o Banco Central quando falta histórico para calcular (ex: aplicação mais antiga
+ *   que o cache). Nunca lança erro: se o BCB falhar, o app segue com o último valor conhecido.
  */
-export async function syncMarketRates(neededFrom: string): Promise<{ ok: boolean }> {
+export async function ensureMarketRates(neededFrom: string): Promise<{ ok: boolean }> {
   try {
     const [info] = await sql<
-      { mn: string | null; mx: string | null; recent: boolean | null }[]
+      { mn: string | null; mx: string | null; recent: boolean | null; selic_ok: number }[]
     >`
       select min(ref_date) as mn, max(ref_date) as mx,
-             (max(fetched_at) > now() - interval '6 hours') as recent
+             (max(fetched_at) > now() - interval '6 hours') as recent,
+             (select count(*)::int from fin_family.market_rates
+               where series = 'selic_meta' and ref_date <= current_date) as selic_ok
       from fin_family.market_rates where series = 'cdi_daily'
     `;
     // o cache cobre o pedido se o 1º CDI guardado é de até 7 dias depois da data inicial
@@ -69,24 +97,31 @@ export async function syncMarketRates(neededFrom: string): Promise<{ ok: boolean
       .toISOString()
       .slice(0, 10);
     const covers = Boolean(info?.mn && info.mn <= limit);
-    if (covers && info?.recent) return { ok: true };
+    const fresh = Boolean(info?.recent) && (info?.selic_ok ?? 0) > 0;
+    if (covers && fresh) return { ok: true };
 
-    const startFrom = covers && info?.mx ? info.mx : neededFrom;
-    const today = todayISO();
-    const [cdi, selic, ipca] = await Promise.all([
-      fetchSgs(
-        `${SGS_CDI_DAILY}/dados?dataInicial=${brFromIso(startFrom)}&dataFinal=${brFromIso(today)}`,
-      ),
-      fetchSgs(`${SGS_SELIC_META}/dados/ultimos/5`),
-      fetchSgs(`${SGS_IPCA_MONTHLY}/dados/ultimos/14`),
-    ]);
-    await Promise.all([
-      saveSeries("cdi_daily", cdi),
-      saveSeries("selic_meta", selic),
-      saveSeries("ipca_monthly", ipca),
-    ]);
+    if (covers) {
+      const from = info?.mx ?? neededFrom;
+      const refreshInBackground = async () => {
+        try {
+          await pullMarketRates(from);
+        } catch (err) {
+          console.error("Falha ao atualizar indicadores do Banco Central:", err);
+        }
+      };
+      try {
+        after(refreshInBackground);
+      } catch {
+        // fora de uma requisição (ex: teste): dispara sem esperar
+        void refreshInBackground();
+      }
+      return { ok: true };
+    }
+
+    await pullMarketRates(neededFrom);
     return { ok: true };
-  } catch {
+  } catch (err) {
+    console.error("Falha ao sincronizar indicadores do Banco Central:", err);
     return { ok: false };
   }
 }
@@ -111,11 +146,19 @@ export interface Indicators {
 }
 
 async function getIndicators(): Promise<Indicators> {
-  const [selic] = await sql<{ value: string }[]>`
+  // meta vigente hoje; se só houver datas futuras no cache, usa a mais próxima
+  const [selicNow] = await sql<{ value: string }[]>`
     select value from fin_family.market_rates
     where series = 'selic_meta' and ref_date <= current_date
     order by ref_date desc limit 1
   `;
+  const [selicNext] = selicNow
+    ? [undefined]
+    : await sql<{ value: string }[]>`
+        select value from fin_family.market_rates
+        where series = 'selic_meta' order by ref_date asc limit 1
+      `;
+  const selic = selicNow ?? selicNext;
   const [cdi] = await sql<{ ref_date: string; value: string }[]>`
     select ref_date, value from fin_family.market_rates
     where series = 'cdi_daily' order by ref_date desc limit 1
@@ -221,11 +264,15 @@ export async function getInvestmentsOverview(familyId: string): Promise<Investme
   const earliest = moveRows.reduce((min, m) => (m.move_date < min ? m.move_date : min), earliestStart);
   // pede o CDI desde um dia antes do primeiro aporte
   const syncFrom = earliest < today ? earliest : addMonthsISO(currentMonthStartISO(), -1);
-  const sync = await syncMarketRates(syncFrom);
+  const sync = await ensureMarketRates(syncFrom);
   const [cdi, indicators, dash] = await Promise.all([
     getCdiSeries(syncFrom),
     getIndicators(),
-    getDashboardData(familyId, currentMonthStartISO()),
+    // só serve para a cobertura da reserva; se falhar, a tela segue sem essa parte
+    getDashboardData(familyId, currentMonthStartISO()).catch((err) => {
+      console.error("Falha ao calcular a despesa média para a reserva:", err);
+      return null;
+    }),
   ]);
 
   const lastCdiDaily = cdi.length ? cdi[cdi.length - 1].rate : null;
@@ -277,10 +324,10 @@ export async function getInvestmentsOverview(familyId: string): Promise<Investme
   const benchGain = sum((i) => i.valuation.benchGain);
 
   // despesa mensal média dos 3 últimos meses fechados (cai para a projeção do mês se não há histórico)
-  const closed = dash.series.slice(2, 5).map((p) => p.expense).filter((v) => v > 0);
+  const closed = (dash?.series.slice(2, 5) ?? []).map((p) => p.expense).filter((v) => v > 0);
   const monthlyExpense = closed.length
     ? closed.reduce((s, v) => s + v, 0) / closed.length
-    : dash.projection.expensePlanned;
+    : (dash?.projection.expensePlanned ?? 0);
   const reserveItems = items.filter((i) => i.isEmergency);
   const reserveNet = reserveItems.reduce((s, i) => s + i.valuation.net, 0);
 

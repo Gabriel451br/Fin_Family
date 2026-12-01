@@ -131,3 +131,17 @@ export function formatDelta(value: number, currency = "BRL") {
 export function daysBetween(a: string, b: string) {
   return Math.round((utcDate(b).getTime() - utcDate(a).getTime()) / 86_400_000);
 }
+
+/** Número com separador de milhar pt-BR (ex: 1.250 ou 1.250,5). */
+export function formatNumber(value: number, digits = 0) {
+  return new Intl.NumberFormat("pt-BR", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: digits,
+  }).format(Number.isFinite(value) ? value : 0);
+}
+
+/** Percentual com sinal: +1,25% / −0,40%. */
+export function formatSignedPercent(value: number, digits = 2) {
+  const text = formatPercent(Math.abs(value), digits);
+  return value < 0 ? `−${text}` : value > 0 ? `+${text}` : text;
+}

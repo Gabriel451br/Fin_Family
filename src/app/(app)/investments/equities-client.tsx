@@ -1,0 +1,363 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Modal } from "@/components/ui/modal";
+import { FieldError } from "@/components/ui/field";
+import { cn } from "@/lib/cn";
+import {
+  formatBalance,
+  formatCurrency,
+  formatDate,
+  formatNumber,
+  formatPercent,
+  formatSignedPercent,
+} from "@/lib/format";
+import { ASSET_CLASS_LABELS } from "@/lib/equities";
+import type { EquitiesOverview, EquityPositionView } from "@/lib/data/equities";
+import { TradeForm } from "./equity-forms";
+import { refreshQuotesAction, removeTradeAction } from "./equity-actions";
+
+type Trading = { ticker?: string; assetClass?: EquityPositionView["assetClass"]; side?: "buy" | "sell" } | null;
+
+/** Variação com sinal e cor (azul ganha, vermelho perde); o sinal vai no texto, não só na cor. */
+function Delta({ value, pct, currency }: { value: number | null; pct?: number | null; currency: string }) {
+  if (value === null) return <span className="text-slate-400">—</span>;
+  const color = value < 0 ? "text-[#d03b3b]" : value > 0 ? "text-[#1c5cab]" : "text-slate-500";
+  const text = `${value < 0 ? "−" : value > 0 ? "+" : ""}${formatCurrency(Math.abs(value), currency)}`;
+  return (
+    <span className={cn("font-medium tabular-nums", color)}>
+      {text}
+      {pct !== undefined && pct !== null && ` (${formatSignedPercent(pct)})`}
+    </span>
+  );
+}
+
+export function EquitiesClient({
+  overview,
+  currency,
+  canManage,
+}: {
+  overview: EquitiesOverview;
+  currency: string;
+  canManage: boolean;
+}) {
+  const [trading, setTrading] = useState<Trading>(null);
+  const [openTicker, setOpenTicker] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshing, startRefresh] = useTransition();
+  const open = overview.positions.find((p) => p.ticker === openTicker) ?? null;
+  const { totals, ibov } = overview;
+  const total = overview.byClass.reduce((s, c) => s + c.value, 0);
+
+  function refresh() {
+    startRefresh(async () => {
+      const result = await refreshQuotesAction();
+      setError(result.error ?? null);
+    });
+  }
+
+  return (
+    <div className="space-y-6">
+      <section className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3">
+        <div className="min-w-0">
+          <p className="text-[11px] text-slate-500">Ibovespa</p>
+          <p className="truncate text-base font-semibold tabular-nums text-slate-900">
+            {ibov ? `${formatNumber(ibov.price)} pts` : "—"}
+            {ibov?.dayPct !== null && ibov?.dayPct !== undefined && (
+              <span
+                className={cn(
+                  "ml-2 text-xs font-medium",
+                  ibov.dayPct < 0 ? "text-[#d03b3b]" : "text-[#1c5cab]",
+                )}
+              >
+                {formatSignedPercent(ibov.dayPct)} hoje
+              </span>
+            )}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={refresh}
+          disabled={refreshing}
+          className="flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+        >
+          <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} aria-hidden />
+          {refreshing ? "Atualizando..." : "Atualizar cotações"}
+        </button>
+      </section>
+      <FieldError>{error}</FieldError>
+
+      {overview.positions.length === 0 ? (
+        <section className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center">
+          <p className="text-sm font-semibold text-slate-900">Nenhum ativo de renda variável</p>
+          <p className="mx-auto mt-1 max-w-xs text-sm text-slate-500">
+            Registre suas compras de ações, FIIs ou ETFs. O preço médio, o resultado e a variação do
+            dia são calculados com a cotação da bolsa.
+          </p>
+        </section>
+      ) : (
+        <>
+          <section className="rounded-2xl border border-slate-200 bg-white p-5">
+            <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
+              Valor de mercado
+            </p>
+            <p className="text-3xl font-semibold tabular-nums text-slate-900">
+              {formatCurrency(totals.marketValue, currency)}
+            </p>
+            <dl className="mt-4 grid grid-cols-1 gap-2 text-sm">
+              <Row label="Custo (com taxas)" value={formatCurrency(totals.cost, currency)} />
+              <Row
+                label="Resultado"
+                value={<Delta value={totals.unrealized} pct={totals.unrealizedPct} currency={currency} />}
+              />
+              <Row label="Hoje" value={<Delta value={totals.dayChange} currency={currency} />} />
+              {totals.realized !== 0 && (
+                <Row
+                  label="Já realizado em vendas"
+                  value={<Delta value={totals.realized} currency={currency} />}
+                />
+              )}
+            </dl>
+            {overview.byClass.length > 1 && total > 0 && (
+              <p className="mt-3 text-xs text-slate-500">
+                {overview.byClass
+                  .map((c) => `${ASSET_CLASS_LABELS[c.assetClass]} ${formatPercent((c.value / total) * 100, 0)}`)
+                  .join(" · ")}
+              </p>
+            )}
+            {totals.missingQuotes > 0 && (
+              <p className="mt-3 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">
+                {totals.missingQuotes === 1
+                  ? "1 ativo está sem cotação agora e entra nos totais pelo custo."
+                  : `${totals.missingQuotes} ativos estão sem cotação agora e entram nos totais pelo custo.`}{" "}
+                Toque em &quot;Atualizar cotações&quot;.
+              </p>
+            )}
+          </section>
+
+          <section>
+            <h2 className="mb-2 px-1 text-sm font-semibold text-slate-900">Ativos</h2>
+            <ul className="space-y-3">
+              {overview.positions.map((p) => (
+                <li key={p.ticker}>
+                  <button
+                    type="button"
+                    onClick={() => setOpenTicker(p.ticker)}
+                    className="block w-full rounded-2xl border border-slate-200 bg-white p-4 text-left hover:bg-slate-50"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-slate-900">
+                          {p.ticker}
+                          <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                            {ASSET_CLASS_LABELS[p.assetClass]}
+                          </span>
+                        </p>
+                        <p className="truncate text-xs text-slate-500">
+                          {p.name ?? "sem cotação"}
+                        </p>
+                      </div>
+                      <p className="shrink-0 text-base font-semibold tabular-nums text-slate-900">
+                        {formatCurrency(p.valueForTotals, currency)}
+                      </p>
+                    </div>
+                    <p className="mt-2 text-xs text-slate-600">
+                      {formatNumber(p.quantity)} × {p.price !== null ? formatCurrency(p.price, currency) : "—"}{" "}
+                      · PM {formatCurrency(p.avgPrice, currency)}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-600">
+                      Resultado <Delta value={p.unrealized} pct={p.unrealizedPct} currency={currency} />
+                      {p.dayChangePct !== null && (
+                        <>
+                          {" · hoje "}
+                          <span
+                            className={cn(
+                              "font-medium tabular-nums",
+                              p.dayChangePct < 0 ? "text-[#d03b3b]" : "text-[#1c5cab]",
+                            )}
+                          >
+                            {formatSignedPercent(p.dayChangePct)}
+                          </span>
+                        </>
+                      )}
+                    </p>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </>
+      )}
+
+      {canManage && (
+        <button
+          type="button"
+          onClick={() => setTrading({})}
+          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 bg-white py-3 text-sm font-medium text-slate-600 hover:bg-slate-50"
+        >
+          <Plus className="h-4 w-4" /> Registrar compra ou venda
+        </button>
+      )}
+
+      <p className="px-1 text-xs text-slate-500">
+        Cotações da bolsa (B3) via brapi.dev e Yahoo Finance
+        {overview.updatedLabel ? `, atualizadas em ${overview.updatedLabel}` : ""}. Podem ter atraso
+        de alguns minutos e não são oficiais. Não inclui dividendos nem impostos sobre vendas.
+      </p>
+
+      <Modal open={trading !== null} onClose={() => setTrading(null)} title="Compra ou venda">
+        {trading && (
+          <TradeForm
+            key={`${trading.ticker ?? "novo"}-${trading.side ?? "buy"}`}
+            presetTicker={trading.ticker}
+            presetClass={trading.assetClass}
+            presetSide={trading.side}
+            onDone={() => setTrading(null)}
+          />
+        )}
+      </Modal>
+
+      <Modal open={open !== null} onClose={() => setOpenTicker(null)} title={open?.ticker ?? ""}>
+        {open && (
+          <PositionDetail
+            key={open.ticker}
+            position={open}
+            currency={currency}
+            canManage={canManage}
+            onTrade={(side) => {
+              setOpenTicker(null);
+              setTrading({ ticker: open.ticker, assetClass: open.assetClass, side });
+            }}
+          />
+        )}
+      </Modal>
+    </div>
+  );
+}
+
+function Row({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3">
+      <dt className="text-slate-500">{label}</dt>
+      <dd className="tabular-nums text-slate-900">{value}</dd>
+    </div>
+  );
+}
+
+function PositionDetail({
+  position: p,
+  currency,
+  canManage,
+  onTrade,
+}: {
+  position: EquityPositionView;
+  currency: string;
+  canManage: boolean;
+  onTrade: (side: "buy" | "sell") => void;
+}) {
+  const [error, setError] = useState<string | null>(null);
+
+  async function remove(id: string) {
+    if (!confirm("Excluir esta operação? O preço médio é recalculado.")) return;
+    const result = await removeTradeAction(id);
+    setError(result.error ?? null);
+  }
+
+  return (
+    <div className="space-y-4">
+      <p className="text-xs text-slate-500">
+        {ASSET_CLASS_LABELS[p.assetClass]}
+        {p.name ? ` · ${p.name}` : ""}
+      </p>
+
+      <dl className="divide-y divide-slate-100 rounded-xl border border-slate-200 text-sm">
+        {[
+          ["Quantidade", formatNumber(p.quantity)],
+          ["Preço médio", formatCurrency(p.avgPrice, currency)],
+          ["Cotação", p.price !== null ? formatCurrency(p.price, currency) : "sem cotação"],
+          ["Custo", formatCurrency(p.cost, currency)],
+          ["Valor de mercado", p.marketValue !== null ? formatCurrency(p.marketValue, currency) : "—"],
+        ].map(([k, v]) => (
+          <div key={k} className="flex items-baseline justify-between gap-3 px-3 py-2">
+            <dt className="text-slate-500">{k}</dt>
+            <dd className="font-medium tabular-nums text-slate-900">{v}</dd>
+          </div>
+        ))}
+        <div className="flex items-baseline justify-between gap-3 px-3 py-2">
+          <dt className="text-slate-500">Resultado</dt>
+          <dd>
+            <Delta value={p.unrealized} pct={p.unrealizedPct} currency={currency} />
+          </dd>
+        </div>
+        <div className="flex items-baseline justify-between gap-3 px-3 py-2">
+          <dt className="text-slate-500">Hoje</dt>
+          <dd>
+            <Delta value={p.dayChange} pct={p.dayChangePct} currency={currency} />
+          </dd>
+        </div>
+        {p.realized !== 0 && (
+          <div className="flex items-baseline justify-between gap-3 px-3 py-2">
+            <dt className="text-slate-500">Realizado em vendas</dt>
+            <dd>
+              <Delta value={p.realized} currency={currency} />
+            </dd>
+          </div>
+        )}
+      </dl>
+      {p.quoteLabel && <p className="text-xs text-slate-500">Cotação de {p.quoteLabel}.</p>}
+
+      {canManage && (
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => onTrade("buy")}
+            className="rounded-lg bg-[#2a78d6] py-2 text-sm font-semibold text-white hover:bg-[#1c5cab]"
+          >
+            Comprar mais
+          </button>
+          <button
+            type="button"
+            onClick={() => onTrade("sell")}
+            className="rounded-lg border border-slate-300 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          >
+            Vender
+          </button>
+        </div>
+      )}
+
+      <div>
+        <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
+          Operações
+        </h3>
+        <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+          {[...p.trades].reverse().map((t) => (
+            <li key={t.id} className="flex items-center gap-3 px-3 py-2 text-sm">
+              <span className="min-w-0 flex-1">
+                <span className="block text-slate-900">
+                  {t.side === "buy" ? "Compra" : "Venda"} · {formatNumber(t.quantity)} ×{" "}
+                  {formatCurrency(t.price, currency)}
+                </span>
+                <span className="block text-xs text-slate-500">
+                  {formatDate(t.date)}
+                  {t.fees > 0 ? ` · taxas ${formatBalance(t.fees, currency)}` : ""}
+                </span>
+              </span>
+              {canManage && (
+                <button
+                  type="button"
+                  aria-label="Excluir operação"
+                  onClick={() => remove(t.id)}
+                  className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      </div>
+      <FieldError>{error}</FieldError>
+    </div>
+  );
+}
