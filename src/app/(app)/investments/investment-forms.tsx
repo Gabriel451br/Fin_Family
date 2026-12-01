@@ -7,10 +7,38 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { formatCurrency, todayISO } from "@/lib/format";
 import { type InvestmentView } from "@/lib/data/investments";
+import { INDEXER_LABELS, type Indexer } from "@/lib/investments";
 import { addMovementAction, saveCheckpointAction, saveInvestmentAction } from "./actions";
+
+/** Como a taxa é pedida em cada indexador (rótulo, valor sugerido e explicação). */
+const RATE_FIELD: Record<Indexer, { label: string; fallback: string; hint: string }> = {
+  cdi_pct: {
+    label: "% do CDI",
+    fallback: "100",
+    hint: "Rende o CDI de cada dia multiplicado por esse percentual.",
+  },
+  prefixed: {
+    label: "Taxa ao ano (%)",
+    fallback: "12",
+    hint: "Taxa contratada, fixa até o vencimento. Rende igual todo dia útil, sem depender do CDI.",
+  },
+  ipca_plus: {
+    label: "IPCA + (% ao ano)",
+    fallback: "6",
+    hint: "Soma a taxa real contratada à inflação: o IPCA de cada mês entra proporcional aos dias úteis. Enquanto o IBGE não divulga o mês, o app usa o último IPCA conhecido (estimativa).",
+  },
+};
 
 export function InvestmentForm({ item, onDone }: { item: InvestmentView | null; onDone: () => void }) {
   const [error, setError] = useState<string | null>(null);
+  const [kind, setKind] = useState<string>(item?.kind ?? "rdb");
+  const [chosenIndexer, setChosenIndexer] = useState<Indexer>(item?.indexer ?? "cdi_pct");
+  // Tesouro Prefixado e Tesouro IPCA+ já definem como rendem
+  const fixedByKind: Indexer | null =
+    kind === "tesouro_pre" ? "prefixed" : kind === "tesouro_ipca" ? "ipca_plus" : null;
+  const indexer: Indexer = fixedByKind ?? chosenIndexer;
+  const field = RATE_FIELD[indexer];
+  const hasTerm = indexer !== "cdi_pct";
   // data em que o rendimento começa a contar (hoje, ou o dia da aplicação se for um aporte só)
   const [startDate, setStartDate] = useState(todayISO());
   const startsToday = startDate >= todayISO();
@@ -47,23 +75,46 @@ export function InvestmentForm({ item, onDone }: { item: InvestmentView | null; 
         </div>
         <div>
           <Label htmlFor="inv-kind">Tipo</Label>
-          <Select id="inv-kind" name="kind" defaultValue={item?.kind ?? "rdb"}>
+          <Select id="inv-kind" name="kind" value={kind} onChange={(e) => setKind(e.target.value)}>
             <option value="rdb">RDB (caixinha)</option>
             <option value="cdb">CDB</option>
             <option value="lci">LCI (isenta de IR)</option>
             <option value="lca">LCA (isenta de IR)</option>
+            <option value="tesouro_pre">Tesouro Prefixado</option>
+            <option value="tesouro_ipca">Tesouro IPCA+</option>
           </Select>
         </div>
       </div>
+      <div>
+        <Label htmlFor="inv-indexer">Como rende</Label>
+        <Select
+          id="inv-indexer"
+          name="indexer"
+          value={indexer}
+          disabled={fixedByKind !== null}
+          onChange={(e) => setChosenIndexer(e.target.value as Indexer)}
+        >
+          {(Object.keys(INDEXER_LABELS) as Indexer[]).map((value) => (
+            <option key={value} value={value}>
+              {INDEXER_LABELS[value]}
+            </option>
+          ))}
+        </Select>
+        {/* campo desabilitado não é enviado: o servidor deduz o indexador pelo tipo do Tesouro */}
+        {fixedByKind !== null && <input type="hidden" name="indexer" value={indexer} />}
+      </div>
       <div className="grid grid-cols-2 gap-3">
         <div>
-          <Label htmlFor="inv-rate">% do CDI</Label>
+          <Label htmlFor="inv-rate">{field.label}</Label>
           <Input
+            key={indexer}
             id="inv-rate"
             name="rate"
             inputMode="decimal"
             required
-            defaultValue={item ? String(item.ratePct).replace(".", ",") : "100"}
+            defaultValue={
+              item && item.indexer === indexer ? String(item.rate).replace(".", ",") : field.fallback
+            }
           />
         </div>
         <div>
@@ -74,6 +125,7 @@ export function InvestmentForm({ item, onDone }: { item: InvestmentView | null; 
           </Select>
         </div>
       </div>
+      <p className="-mt-2 text-xs text-slate-500">{field.hint}</p>
       {!item && (
         <>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -99,12 +151,14 @@ export function InvestmentForm({ item, onDone }: { item: InvestmentView | null; 
               <>
                 Com vários aportes e saques em datas diferentes, deixe a data de{" "}
                 <strong>hoje</strong> e informe o saldo como aparece no app do banco: o rendimento
-                passa a ser contado daqui para frente, com o CDI de cada dia (a variação da Selic
-                entra na conta).
+                passa a ser contado daqui para frente
+                {indexer === "cdi_pct"
+                  ? ", com o CDI de cada dia (a variação da Selic entra na conta)."
+                  : ", na taxa contratada."}
               </>
             ) : (
               <>
-                O rendimento é contado desde essa data, com o CDI de cada dia. Se houve outros
+                O rendimento é contado desde essa data{indexer === "cdi_pct" ? ", com o CDI de cada dia" : ", na taxa contratada"}. Se houve outros
                 aportes ou saques, lance cada um depois em &quot;Aporte / resgate&quot;.
               </>
             )}
@@ -128,13 +182,20 @@ export function InvestmentForm({ item, onDone }: { item: InvestmentView | null; 
       )}
       {item && <input type="hidden" name="start_date" value={item.startDate} />}
       <div>
-        <Label htmlFor="inv-maturity">Vencimento (opcional)</Label>
+        <Label htmlFor="inv-maturity">{hasTerm ? "Vencimento" : "Vencimento (opcional)"}</Label>
         <Input
           id="inv-maturity"
           name="maturity_date"
           type="date"
+          required={hasTerm}
           defaultValue={item?.maturityDate ?? ""}
         />
+        {hasTerm && (
+          <p className="mt-1 text-xs text-slate-500">
+            Marcação na curva: o saldo rende na taxa contratada até essa data e depois para de
+            render.
+          </p>
+        )}
       </div>
       <label className="flex items-start gap-3 rounded-lg border border-slate-200 p-3">
         <input

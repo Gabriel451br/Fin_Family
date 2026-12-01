@@ -169,9 +169,12 @@ export function InvestmentsClient({
           <section className="rounded-2xl border border-slate-200 bg-white p-5">
             <h2 className="text-sm font-semibold text-slate-900">Projeção</h2>
             <p className="mb-3 text-xs text-slate-500">
-              Se o CDI ficar como hoje
-              {indicators.cdiAnnual !== null ? ` (${formatPercent(indicators.cdiAnnual)} a.a.)` : ""} e
-              sem novos aportes. Valores brutos.
+              Mantendo as taxas de hoje
+              {indicators.cdiAnnual !== null ? ` (CDI ${formatPercent(indicators.cdiAnnual)} a.a.` : ""}
+              {indicators.cdiAnnual !== null && indicators.ipca12m !== null
+                ? `, IPCA 12 meses ${formatPercent(indicators.ipca12m)}`
+                : ""}
+              {indicators.cdiAnnual !== null ? ")" : ""} e sem novos aportes. Valores brutos.
             </p>
             <div className="grid grid-cols-3 gap-2 text-center">
               {overview.projection.map((p) => (
@@ -198,9 +201,10 @@ export function InvestmentsClient({
       )}
 
       <p className="px-1 text-xs text-slate-500">
-        Valores <strong>estimados</strong> por marcação na curva: o app aplica o CDI diário do
-        Banco Central × o percentual contratado sobre os seus aportes. O saldo oficial do banco
-        pode diferir um pouco; use <em>Informar saldo real</em> para recalibrar. IR e IOF são
+        Valores <strong>estimados</strong> por marcação na curva, sempre pela taxa contratada: o CDI
+        diário do Banco Central × o percentual (pós-fixado), a taxa ao ano por dia útil
+        (prefixado) ou o IPCA do mês + a taxa real (híbrido). O saldo oficial do banco pode
+        diferir um pouco; use <em>Informar saldo real</em> para recalibrar. IR e IOF são
         estimados pela tabela regressiva (LCI/LCA isentas).
       </p>
 

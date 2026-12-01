@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Trash2 } from "lucide-react";
 import { FieldError } from "@/components/ui/field";
 import { cn } from "@/lib/cn";
-import { formatCurrency, formatDate, formatPercent } from "@/lib/format";
+import { formatCurrency, formatDate, formatPercent, todayISO } from "@/lib/format";
 import { type InvestmentView } from "@/lib/data/investments";
 import { removeCheckpointAction, removeInvestmentAction, removeMovementAction } from "./actions";
 import { investmentLabel } from "./investment-label";
@@ -73,8 +73,19 @@ export function DetailPanel({
         {v.calibratedAt
           ? `Recalibrado com o saldo real de ${formatDate(v.calibratedAt)}; depois disso é estimativa na curva.`
           : "Estimativa na curva (sem saldo real informado)."}
-        {v.extrapolatedDays > 0 &&
+        {item.indexer === "cdi_pct" &&
+          v.extrapolatedDays > 0 &&
           ` ${v.extrapolatedDays === 1 ? "O último dia útil usa" : `Os últimos ${v.extrapolatedDays} dias úteis usam`} a última taxa de CDI conhecida.`}
+        {item.indexer === "prefixed" &&
+          " Taxa prefixada contratada, aplicada por dia útil (base 252) até o vencimento."}
+        {item.indexer === "ipca_plus" &&
+          " IPCA do mês distribuído pelos dias úteis, mais a taxa real contratada (base 252)."}
+        {item.indexer === "ipca_plus" &&
+          v.ipcaEstimatedDays > 0 &&
+          ` ${v.ipcaEstimatedDays === 1 ? "1 dia usa" : `${v.ipcaEstimatedDays} dias usam`} o último IPCA conhecido porque o do mês ainda não foi divulgado (estimativa).`}
+        {item.maturityDate &&
+          item.maturityDate <= todayISO() &&
+          " Venceu: o saldo não rende mais na curva."}
       </p>
 
       {canManage && (

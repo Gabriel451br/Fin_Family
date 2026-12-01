@@ -6,6 +6,7 @@ import { requirePermission } from "@/lib/permissions";
 import { actionError, type ActionResult } from "@/lib/action-result";
 import { parseMoney, todayISO } from "@/lib/format";
 import { readDate, readNote } from "@/lib/validation";
+import type { Indexer } from "@/lib/investments";
 import {
   addMovement,
   createInvestment,
@@ -17,9 +18,17 @@ import {
   type InvestmentInput,
 } from "@/lib/data/investments";
 
-// Fase 1: renda fixa pós-fixada (RDB, CDB, LCI, LCA) a % do CDI
-const KINDS = ["rdb", "cdb", "lci", "lca"] as const;
+// Renda fixa por marcação na curva: pós-fixada (% do CDI), prefixada (% a.a.) e híbrida (IPCA + % a.a.)
+const KINDS = ["rdb", "cdb", "lci", "lca", "tesouro_pre", "tesouro_ipca"] as const;
 type Kind = (typeof KINDS)[number];
+const INDEXERS: readonly Indexer[] = ["cdi_pct", "prefixed", "ipca_plus"];
+
+/** Limites razoáveis para pegar erro de digitação (ex: 1200 em vez de 12,00). */
+const RATE_RULES: Record<Indexer, { min: number; max: number; message: string }> = {
+  cdi_pct: { min: 0.01, max: 400, message: "Informe o percentual do CDI (ex: 100)." },
+  prefixed: { min: 0.01, max: 60, message: "Informe a taxa prefixada ao ano (ex: 12,5)." },
+  ipca_plus: { min: 0, max: 30, message: "Informe a taxa que soma ao IPCA, ao ano (ex: 6,2)." },
+};
 
 function readInput(formData: FormData): InvestmentInput {
   const name = String(formData.get("name") ?? "").trim();
@@ -28,20 +37,30 @@ function readInput(formData: FormData): InvestmentInput {
   const kind = String(formData.get("kind")) as Kind;
   if (!KINDS.includes(kind)) throw new Error("Tipo inválido.");
 
-  const ratePct = parseMoney(String(formData.get("rate") ?? ""));
-  if (!Number.isFinite(ratePct) || ratePct <= 0 || ratePct > 400) {
-    throw new Error("Informe o percentual do CDI (ex: 100).");
-  }
+  // Tesouro Prefixado e Tesouro IPCA+ já definem o indexador; nos demais o usuário escolhe
+  const chosen = String(formData.get("indexer") ?? "cdi_pct") as Indexer;
+  if (!INDEXERS.includes(chosen)) throw new Error("Indexador inválido.");
+  const indexer: Indexer =
+    kind === "tesouro_pre" ? "prefixed" : kind === "tesouro_ipca" ? "ipca_plus" : chosen;
+
+  const rate = parseMoney(String(formData.get("rate") ?? ""));
+  const rule = RATE_RULES[indexer];
+  if (!Number.isFinite(rate) || rate < rule.min || rate > rule.max) throw new Error(rule.message);
 
   const liquidity = formData.get("liquidity") === "maturity" ? "maturity" : "daily";
   const maturityRaw = String(formData.get("maturity_date") ?? "");
   const maturityDate = maturityRaw ? readDate(maturityRaw, "o vencimento") : null;
+  // prefixado e IPCA+ têm prazo: sem vencimento a marcação na curva não sabe quando parar
+  if (indexer !== "cdi_pct" && !maturityDate) {
+    throw new Error("Informe o vencimento: ele define até quando a aplicação rende na taxa contratada.");
+  }
 
   return {
     name: name.slice(0, 60),
     institution: String(formData.get("institution") ?? "").trim().slice(0, 40) || null,
     kind,
-    ratePct,
+    indexer,
+    rate,
     liquidity,
     startDate: readDate(formData.get("start_date"), "a data inicial"),
     maturityDate,

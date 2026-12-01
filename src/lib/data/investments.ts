@@ -4,12 +4,15 @@ import { timed } from "@/lib/timeout";
 import { addMonthsISO, currentMonthStartISO, todayISO } from "@/lib/format";
 import {
   accumulate,
+  annualRate,
   annualizeDaily,
   projectBalance,
   valueInvestment,
   type CdiPoint,
   type Checkpoint,
+  type Indexer,
   type InvestmentKind,
+  type IpcaPoint,
   type Movement,
   type Valuation,
 } from "@/lib/investments";
@@ -129,6 +132,36 @@ export async function ensureMarketRates(neededFrom: string): Promise<{ ok: boole
   }
 }
 
+/**
+ * Histórico do IPCA mensal para aplicações IPCA+. O cache normal guarda só ~14 meses; se a
+ * aplicação é mais antiga, busca o que falta no Banco Central (uma vez; depois fica em cache).
+ * Nunca lança erro: sem o histórico, o motor usa o último IPCA conhecido e avisa que é estimativa.
+ */
+async function ensureIpcaHistory(neededFrom: string) {
+  try {
+    const monthStart = `${neededFrom.slice(0, 7)}-01`;
+    const [info] = await sql<{ mn: string | null }[]>`
+      select min(ref_date) as mn from fin_family.market_rates where series = 'ipca_monthly'
+    `;
+    if (info?.mn && info.mn <= monthStart) return;
+    const points = await fetchSgs(
+      `${SGS_IPCA_MONTHLY}/dados?dataInicial=${brFromIso(monthStart)}&dataFinal=${brFromIso(todayISO())}`,
+    );
+    await saveSeries("ipca_monthly", points);
+  } catch (err) {
+    console.error("Falha ao buscar histórico do IPCA:", err);
+  }
+}
+
+async function getIpcaSeries(from: string): Promise<IpcaPoint[]> {
+  const rows = await sql<{ ref_date: string; value: string }[]>`
+    select ref_date, value from fin_family.market_rates
+    where series = 'ipca_monthly' and ref_date >= ${`${from.slice(0, 7)}-01`}::date
+    order by ref_date asc
+  `;
+  return rows.map((r) => ({ month: r.ref_date, pct: Number(r.value) }));
+}
+
 async function getCdiSeries(from: string): Promise<CdiPoint[]> {
   const rows = await sql<{ ref_date: string; value: string }[]>`
     select ref_date, value from fin_family.market_rates
@@ -208,6 +241,7 @@ interface InvestmentRow {
   name: string;
   institution: string | null;
   kind: InvestmentKind;
+  indexer: Indexer;
   rate: string;
   liquidity: "daily" | "maturity";
   start_date: string;
@@ -221,7 +255,9 @@ export interface InvestmentView {
   name: string;
   institution: string | null;
   kind: InvestmentKind;
-  ratePct: number;
+  indexer: Indexer;
+  /** pós-fixado: % do CDI; prefixado: % a.a.; IPCA+: taxa real % a.a. */
+  rate: number;
   liquidity: "daily" | "maturity";
   startDate: string;
   maturityDate: string | null;
@@ -264,7 +300,7 @@ export async function getInvestmentsOverview(familyId: string): Promise<Investme
   const [rows, moveRows, checkRows] = await timed("investimentos: aplicações", 15_000, () =>
     Promise.all([
     sql<InvestmentRow[]>`
-      select id, name, institution, kind, rate, liquidity, start_date, maturity_date,
+      select id, name, institution, kind, indexer, rate, liquidity, start_date, maturity_date,
              is_emergency, tax_exempt
       from fin_family.investments
       where family_id = ${familyId} and is_active = true
@@ -295,8 +331,27 @@ export async function getInvestmentsOverview(familyId: string): Promise<Investme
   const sync = await timed("investimentos: indicadores BCB", 10_000, () =>
     ensureMarketRates(syncFrom),
   ).catch(() => ({ ok: false }));
-  const [cdi, indicators, monthlyExpense] = await Promise.all([
+  // IPCA+: garante o histórico do IPCA desde a primeira aplicação híbrida
+  const ipcaStart = rows
+    .filter((r) => r.indexer === "ipca_plus")
+    .reduce<string | null>((min, r) => (min === null || r.start_date < min ? r.start_date : min), null);
+  const ipcaFrom =
+    ipcaStart === null
+      ? null
+      : moveRows
+          .filter((m) => rows.some((r) => r.id === m.investment_id && r.indexer === "ipca_plus"))
+          .reduce((min, m) => (m.move_date < min ? m.move_date : min), ipcaStart);
+  const ipcaPromise: Promise<IpcaPoint[]> =
+    ipcaFrom === null
+      ? Promise.resolve([])
+      : timed("investimentos: IPCA", 12_000, async () => {
+          await ensureIpcaHistory(ipcaFrom);
+          return getIpcaSeries(ipcaFrom);
+        }).catch(() => []);
+
+  const [cdi, ipcaSeries, indicators, monthlyExpense] = await Promise.all([
     timed("investimentos: série do CDI", 12_000, () => getCdiSeries(syncFrom)),
+    ipcaPromise,
     timed("investimentos: indicadores", 12_000, () => getIndicators()).catch(
       (): Indicators => ({ selic: null, cdiAnnual: null, cdiDate: null, ipca12m: null }),
     ),
@@ -323,24 +378,31 @@ export async function getInvestmentsOverview(familyId: string): Promise<Investme
     const checkpoint: Checkpoint | null = c
       ? { id: c.id, date: c.check_date, grossBalance: Number(c.gross_balance) }
       : null;
-    const ratePct = Number(r.rate);
+    const rate = Number(r.rate);
     return {
       id: r.id,
       name: r.name,
       institution: r.institution,
       kind: r.kind,
-      ratePct,
+      indexer: r.indexer,
+      rate,
       liquidity: r.liquidity,
       startDate: r.start_date,
       maturityDate: r.maturity_date,
       isEmergency: r.is_emergency,
       taxExempt: r.tax_exempt,
-      annualPct: lastCdiDaily === null ? null : annualizeDaily(lastCdiDaily, ratePct),
+      annualPct: annualRate(r.indexer, rate, {
+        cdiDaily: lastCdiDaily,
+        ipca12m: indicators.ipca12m,
+      }),
       valuation: valueInvestment({
         movements,
         checkpoint,
         cdi,
-        ratePct,
+        ipca: ipcaSeries,
+        indexer: r.indexer,
+        rate,
+        maturityDate: r.maturity_date,
         taxExempt: r.tax_exempt,
         asOf: today,
       }),
@@ -394,7 +456,9 @@ export interface InvestmentInput {
   name: string;
   institution: string | null;
   kind: InvestmentKind;
-  ratePct: number;
+  indexer: Indexer;
+  /** pós-fixado: % do CDI; prefixado: % a.a.; IPCA+: taxa real % a.a. */
+  rate: number;
   liquidity: "daily" | "maturity";
   startDate: string;
   maturityDate: string | null;
@@ -415,7 +479,7 @@ export async function createInvestment(
       (family_id, name, institution, kind, indexer, rate, liquidity, start_date, maturity_date,
        is_emergency, tax_exempt, created_by)
     values (
-      ${familyId}, ${input.name}, ${input.institution}, ${input.kind}, 'cdi_pct', ${input.ratePct},
+      ${familyId}, ${input.name}, ${input.institution}, ${input.kind}, ${input.indexer}, ${input.rate},
       ${input.liquidity}, ${input.startDate}, ${input.maturityDate}, ${input.isEmergency},
       ${input.taxExempt}, ${createdBy}
     )
@@ -434,7 +498,7 @@ export async function updateInvestment(familyId: string, id: string, input: Inve
   await sql`
     update fin_family.investments
     set name = ${input.name}, institution = ${input.institution}, kind = ${input.kind},
-        rate = ${input.ratePct}, liquidity = ${input.liquidity}, maturity_date = ${input.maturityDate},
+        indexer = ${input.indexer}, rate = ${input.rate}, liquidity = ${input.liquidity}, maturity_date = ${input.maturityDate},
         is_emergency = ${input.isEmergency}, tax_exempt = ${input.taxExempt}
     where family_id = ${familyId} and id = ${id}
   `;

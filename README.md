@@ -131,8 +131,8 @@ Tabelas: `cash_adjustments`, `card_payments`.
 Limite mensal por categoria de despesa; vale a partir do mês atual e se repete até ser alterado.
 
 ### Investimentos (menu *Mais*)
-Reserva e aplicações de renda fixa pós-fixada: **RDB (caixinha)**, CDB, LCI e LCA a % do CDI.
-O cadastro pede o **valor**, a **data da aplicação** (padrão: hoje) e o tipo. Com vários
+Reserva e aplicações de renda fixa: **RDB (caixinha)**, CDB, LCI, LCA, **Tesouro Prefixado** e
+**Tesouro IPCA+**. Em *Como rende* você escolhe o indexador (veja abaixo). O cadastro pede o **valor**, a **data da aplicação** (padrão: hoje) e o tipo. Com vários
 aportes e saques em datas diferentes, deixe a data de **hoje** e informe o saldo como aparece no
 banco: o rendimento é contado a partir de hoje com o CDI de cada dia (a variação da Selic/CDI
 entra na conta) e novos aportes/resgates são lançados daqui para frente. Com uma data passada
@@ -143,6 +143,18 @@ saldo bruto e líquido estimado (IR regressivo e IOF; LCI/LCA isentas), rendimen
 cobertura da reserva em meses de despesa e projeção de 3/6/12 meses. Selic, CDI e IPCA vêm da
 API pública do Banco Central (cache em `market_rates`, atualizado em segundo plano para a tela
 não esperar). Cálculo em `src/lib/investments.ts`.
+
+**Indexadores (sempre por marcação na curva, isto é, pela taxa contratada, nunca pelo preço de
+mercado):**
+- **Pós-fixado (% do CDI):** CDI de cada dia útil × o percentual contratado.
+- **Prefixado (% ao ano):** `(1 + taxa)^(1/252)` por dia útil, igual todo dia, sem depender do CDI.
+- **Híbrido (IPCA + % ao ano):** o IPCA de cada mês é distribuído pelos dias úteis do mês e
+  multiplicado por `(1 + taxa real)^(1/252)`. O IPCA mensal vem do Banco Central; enquanto o
+  IBGE não divulga o mês corrente, usa o último IPCA conhecido e avisa que é **estimativa**. O
+  histórico do IPCA é buscado sozinho desde a data da aplicação e fica em cache.
+- Prefixado e IPCA+ exigem **vencimento**: depois dele o saldo para de render. IR regressivo e
+  IOF seguem a mesma regra dos pós-fixados (LCI/LCA isentas; o Tesouro não considera a taxa de
+  custódia da B3). *Informar saldo real* recalibra qualquer um deles.
 
 ### Renda variável (aba dentro de Investimentos)
 Ações, FIIs, ETFs e BDRs a partir das **compras e vendas** que você registra (código, data,
