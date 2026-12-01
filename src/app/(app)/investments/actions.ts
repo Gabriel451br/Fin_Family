@@ -4,7 +4,7 @@ import { refreshApp } from "@/lib/revalidate";
 import { requireCurrentMember } from "@/lib/auth";
 import { requirePermission } from "@/lib/permissions";
 import { actionError, type ActionResult } from "@/lib/action-result";
-import { parseMoney } from "@/lib/format";
+import { parseMoney, todayISO } from "@/lib/format";
 import { readDate, readNote } from "@/lib/validation";
 import {
   addMovement,
@@ -65,11 +65,15 @@ export async function saveInvestmentAction(
       const initial = parseMoney(String(formData.get("initial_amount") ?? ""));
       if (!Number.isFinite(initial) || initial < 0) throw new Error("Informe o saldo de hoje.");
 
+      const today = todayISO();
+      if (input.startDate > today) throw new Error("A data da aplicação não pode ser futura.");
+
       // "Há quanto tempo está aplicado": só serve para a estimativa de IR/IOF do saldo inicial
+      // e só vale quando a data é hoje (com data passada, a idade vem da própria data)
       const ageDays = Number(formData.get("age_days") ?? 0);
       if (![0, 90, 270, 540, 800].includes(ageDays)) throw new Error("Tempo de aplicação inválido.");
       const taxDate =
-        ageDays > 0
+        ageDays > 0 && input.startDate === today
           ? new Date(Date.parse(`${input.startDate}T00:00:00Z`) - ageDays * 86_400_000)
               .toISOString()
               .slice(0, 10)

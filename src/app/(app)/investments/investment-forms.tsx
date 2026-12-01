@@ -11,6 +11,9 @@ import { addMovementAction, saveCheckpointAction, saveInvestmentAction } from ".
 
 export function InvestmentForm({ item, onDone }: { item: InvestmentView | null; onDone: () => void }) {
   const [error, setError] = useState<string | null>(null);
+  // data em que o rendimento começa a contar (hoje, ou o dia da aplicação se for um aporte só)
+  const [startDate, setStartDate] = useState(todayISO());
+  const startsToday = startDate >= todayISO();
 
   async function submit(formData: FormData) {
     const result = await saveInvestmentAction(item?.id ?? null, formData);
@@ -73,29 +76,54 @@ export function InvestmentForm({ item, onDone }: { item: InvestmentView | null; 
       </div>
       {!item && (
         <>
-          <div>
-            <Label htmlFor="inv-initial">Saldo hoje</Label>
-            <MoneyInput id="inv-initial" name="initial_amount" required />
-            <p className="mt-1 text-xs text-slate-500">
-              Como aparece hoje no app do banco. O rendimento passa a ser contado <strong>a partir
-              de hoje</strong>, com o CDI de cada dia (a variação da Selic entra na conta). Não
-              precisa lançar aportes e resgates antigos.
-            </p>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <Label htmlFor="inv-initial">{startsToday ? "Saldo hoje" : "Valor aplicado"}</Label>
+              <MoneyInput id="inv-initial" name="initial_amount" required />
+            </div>
+            <div>
+              <Label htmlFor="inv-start">Data da aplicação</Label>
+              <Input
+                id="inv-start"
+                name="start_date"
+                type="date"
+                required
+                max={todayISO()}
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value || todayISO())}
+              />
+            </div>
           </div>
-          <div>
-            <Label htmlFor="inv-age">Há quanto tempo esse dinheiro está aplicado?</Label>
-            <Select id="inv-age" name="age_days" defaultValue="90">
-              <option value="0">Menos de 30 dias</option>
-              <option value="90">1 a 6 meses</option>
-              <option value="270">6 meses a 1 ano</option>
-              <option value="540">1 a 2 anos</option>
-              <option value="800">Mais de 2 anos</option>
-            </Select>
-            <p className="mt-1 text-xs text-slate-500">
-              Só serve para estimar IR e IOF (aproximado, se foram vários aportes).
-            </p>
-          </div>
-          <input type="hidden" name="start_date" value={todayISO()} />
+          <p className="text-xs text-slate-500">
+            {startsToday ? (
+              <>
+                Com vários aportes e saques em datas diferentes, deixe a data de{" "}
+                <strong>hoje</strong> e informe o saldo como aparece no app do banco: o rendimento
+                passa a ser contado daqui para frente, com o CDI de cada dia (a variação da Selic
+                entra na conta).
+              </>
+            ) : (
+              <>
+                O rendimento é contado desde essa data, com o CDI de cada dia. Se houve outros
+                aportes ou saques, lance cada um depois em &quot;Aporte / resgate&quot;.
+              </>
+            )}
+          </p>
+          {startsToday && (
+            <div>
+              <Label htmlFor="inv-age">Há quanto tempo esse dinheiro está aplicado?</Label>
+              <Select id="inv-age" name="age_days" defaultValue="90">
+                <option value="0">Menos de 30 dias</option>
+                <option value="90">1 a 6 meses</option>
+                <option value="270">6 meses a 1 ano</option>
+                <option value="540">1 a 2 anos</option>
+                <option value="800">Mais de 2 anos</option>
+              </Select>
+              <p className="mt-1 text-xs text-slate-500">
+                Só serve para estimar IR e IOF (aproximado, se foram vários aportes).
+              </p>
+            </div>
+          )}
         </>
       )}
       {item && <input type="hidden" name="start_date" value={item.startDate} />}

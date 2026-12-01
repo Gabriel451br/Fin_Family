@@ -16,9 +16,23 @@
   min-width: 0;
 }
 
+/*
+ * No iPhone o campo de data vazio ignora a largura e passa da tela (ficava cortado na
+ * direita). Sem a aparência nativa ele se comporta como um campo comum; o seletor de data
+ * continua abrindo ao tocar.
+ */
 input[type="date"] {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
   min-width: 0;
   max-width: 100%;
+  min-height: 2.6rem;
+}
+
+input[type="date"]::-webkit-date-and-time-value {
+  text-align: left;
 }
 
 @theme inline {

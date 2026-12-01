@@ -132,8 +132,12 @@ Limite mensal por categoria de despesa; vale a partir do mês atual e se repete 
 
 ### Investimentos (menu *Mais*)
 Reserva e aplicações de renda fixa pós-fixada: **RDB (caixinha)**, CDB, LCI e LCA a % do CDI.
-O cadastro simples pede só o **saldo de hoje**: o rendimento é contado a partir de hoje com o
-CDI de cada dia (a variação da Selic/CDI entra na conta). O valor é **estimado por marcação na
+O cadastro pede o **valor**, a **data da aplicação** (padrão: hoje) e o tipo. Com vários
+aportes e saques em datas diferentes, deixe a data de **hoje** e informe o saldo como aparece no
+banco: o rendimento é contado a partir de hoje com o CDI de cada dia (a variação da Selic/CDI
+entra na conta) e novos aportes/resgates são lançados daqui para frente. Com uma data passada
+(um aporte só), o rendimento conta desde esse dia; "há quanto tempo está aplicado" só aparece
+quando a data é hoje e apenas ajusta a estimativa de IR/IOF. O valor é **estimado por marcação na
 curva** (sempre rotulado assim); *Informar saldo real* recalibra com o saldo do banco. Mostra
 saldo bruto e líquido estimado (IR regressivo e IOF; LCI/LCA isentas), rendimento, % do CDI,
 cobertura da reserva em meses de despesa e projeção de 3/6/12 meses. Selic, CDI e IPCA vêm da
