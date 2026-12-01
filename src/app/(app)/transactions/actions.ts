@@ -18,7 +18,7 @@ import {
   updateTransaction,
   type TransactionInput,
 } from "@/lib/data/transactions";
-import type { FlowType, Wallet } from "@/lib/finance";
+import type { FlowType, PayMethod } from "@/lib/finance";
 
 function refresh() {
   revalidatePath("/transactions");
@@ -38,8 +38,13 @@ export async function saveTransactionAction(
     const amount = parseMoney(String(formData.get("amount") ?? ""));
     if (!Number.isFinite(amount) || amount <= 0) throw new Error("Informe um valor maior que zero.");
 
-    const wallet = String(formData.get("wallet") ?? "cash") as Wallet;
-    if (wallet !== "cash" && wallet !== "benefit") throw new Error("Carteira inválida.");
+    const wallet = String(formData.get("wallet") ?? "cash") as PayMethod;
+    if (wallet !== "cash" && wallet !== "benefit" && wallet !== "credit") {
+      throw new Error("Forma de pagamento inválida.");
+    }
+    if (type === "income" && wallet === "credit") {
+      throw new Error("Receita não pode ser no cartão de crédito.");
+    }
 
     const date = String(formData.get("date") ?? "");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Informe a data.");

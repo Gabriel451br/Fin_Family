@@ -1,13 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Check, Plus } from "lucide-react";
 import { Input, Label, Select, FieldError } from "@/components/ui/field";
 import { MoneyInput } from "@/components/ui/money-input";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { cn } from "@/lib/cn";
 import { todayISO } from "@/lib/format";
-import { WALLET_LABELS, type FlowType, type Wallet } from "@/lib/finance";
+import { PAY_METHOD_LABELS, type FlowType, type PayMethod } from "@/lib/finance";
 import { createCategoryAction } from "../categories/actions";
 import { saveTransactionAction } from "./actions";
 
@@ -26,7 +26,33 @@ export interface EntryTransaction {
   description: string;
   category_id: string | null;
   member_id: string | null;
-  wallet: Wallet;
+  wallet: PayMethod;
+}
+
+/* Lembra a última forma de pagamento usada neste aparelho (menos toques ao lançar). */
+const PAY_KEY = "finfamily:pay-method";
+const payListeners = new Set<() => void>();
+function subscribePay(cb: () => void) {
+  payListeners.add(cb);
+  return () => {
+    payListeners.delete(cb);
+  };
+}
+function readPay(): PayMethod {
+  try {
+    const v = localStorage.getItem(PAY_KEY);
+    return v === "credit" || v === "benefit" ? v : "cash";
+  } catch {
+    return "cash";
+  }
+}
+function writePay(v: PayMethod) {
+  try {
+    localStorage.setItem(PAY_KEY, v);
+  } catch {
+    // sem armazenamento: só não lembra
+  }
+  payListeners.forEach((l) => l());
 }
 
 export function EntryForm({
@@ -46,7 +72,11 @@ export function EntryForm({
 }) {
   const [type, setType] = useState<FlowType>(transaction?.type ?? "expense");
   const [categoryId, setCategoryId] = useState(transaction?.category_id ?? "");
-  const [wallet, setWallet] = useState<Wallet>(transaction?.wallet ?? "cash");
+  const remembered = useSyncExternalStore(subscribePay, readPay, () => "cash" as PayMethod);
+  const [picked, setPicked] = useState<PayMethod | null>(transaction?.wallet ?? null);
+  // receita não pode ser no cartão de crédito
+  const chosen = picked ?? remembered;
+  const wallet: PayMethod = type === "income" && chosen === "credit" ? "cash" : chosen;
   const [extra, setExtra] = useState<EntryCategory[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -68,7 +98,7 @@ export function EntryForm({
     if (!transaction) {
       setFormKey((k) => k + 1);
       setCategoryId("");
-      setWallet("cash");
+      setPicked(null);
       setSaved(true);
       setTimeout(() => setSaved(false), 2500);
     }
@@ -137,12 +167,22 @@ export function EntryForm({
 
       <div>
         <Label>{type === "expense" ? "Pago com" : "Recebido como"}</Label>
-        <div className="grid grid-cols-2 gap-2" role="group" aria-label="Dinheiro ou vale">
-          {(["cash", "benefit"] as const).map((value) => (
+        <div
+          className={cn("grid gap-2", type === "expense" ? "grid-cols-3" : "grid-cols-2")}
+          role="group"
+          aria-label="Forma de pagamento"
+        >
+          {(type === "expense"
+            ? (["cash", "credit", "benefit"] as const)
+            : (["cash", "benefit"] as const)
+          ).map((value) => (
             <button
               key={value}
               type="button"
-              onClick={() => setWallet(value)}
+              onClick={() => {
+                setPicked(value);
+                if (!transaction) writePay(value);
+              }}
               aria-pressed={wallet === value}
               className={cn(
                 "rounded-lg border py-2 text-sm font-medium transition-colors",
@@ -151,10 +191,15 @@ export function EntryForm({
                   : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50",
               )}
             >
-              {WALLET_LABELS[value]}
+              {PAY_METHOD_LABELS[value]}
             </button>
           ))}
         </div>
+        {type === "expense" && wallet === "credit" && (
+          <p className="mt-1 text-xs text-slate-500">
+            Conta como gasto agora, mas só sai da conta quando você pagar a fatura.
+          </p>
+        )}
       </div>
 
       <div>

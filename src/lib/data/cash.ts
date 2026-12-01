@@ -5,6 +5,7 @@ import {
   fixedActiveInMonth,
   fixedDueDay,
   fixedTotals,
+  type PayMethod,
   type Wallet,
 } from "@/lib/finance";
 import { listFixedItems } from "@/lib/data/fixed";
@@ -14,7 +15,8 @@ export type AdjustmentKind = "opening" | "reconciliation" | "manual";
 
 export interface CashAdjustment {
   id: string;
-  wallet: Wallet;
+  /** cash/benefit: saldo; credit: o que se deve no cartão */
+  wallet: PayMethod;
   kind: AdjustmentKind;
   date: string;
   /** variação aplicada ao saldo (positivo soma, negativo subtrai) */
@@ -45,18 +47,42 @@ export interface WalletPosition {
   hasAdjustments: boolean;
 }
 
+/** Cartão de crédito: o que se deve (fatura em aberto + compras ainda não faturadas). */
+export interface CardPosition {
+  /** compras no cartão (variáveis e contas fixas no cartão) */
+  purchases: number;
+  /** faturas já pagas */
+  payments: number;
+  /** ajustes da conferência da fatura */
+  adjustments: number;
+  /** quanto se deve hoje = compras − pagamentos + ajustes */
+  debt: number;
+  hasAdjustments: boolean;
+}
+
+export interface CardPayment {
+  id: string;
+  date: string;
+  amount: number;
+  note: string | null;
+}
+
 export interface CashPosition {
   today: string;
   cash: WalletPosition;
   benefit: WalletPosition;
+  card: CardPosition;
+  /** saldo da conta menos o que se deve no cartão: o que sobra de verdade */
+  free: number;
   history: CashAdjustment[];
+  cardPayments: CardPayment[];
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 interface AdjustmentRow {
   id: string;
-  wallet: Wallet;
+  wallet: PayMethod;
   kind: AdjustmentKind;
   adjust_date: string;
   amount: string;
@@ -90,7 +116,7 @@ export async function getCashPosition(familyId: string): Promise<CashPosition> {
   const currentMonth = currentMonthStartISO();
   const nextMonth = addMonthsISO(currentMonth, 1);
 
-  const [items, adjustmentRows, variableRows] = await Promise.all([
+  const [items, adjustmentRows, variableRows, cardPaymentRows] = await Promise.all([
     listFixedItems(familyId),
     sql<AdjustmentRow[]>`
       select id, wallet, kind, adjust_date, amount, expected_balance, informed_balance, note,
@@ -99,7 +125,7 @@ export async function getCashPosition(familyId: string): Promise<CashPosition> {
       where family_id = ${familyId}
       order by adjust_date desc, created_at desc
     `,
-    sql<{ wallet: Wallet; type: "income" | "expense"; total: number }[]>`
+    sql<{ wallet: PayMethod; type: "income" | "expense"; total: number }[]>`
       select wallet, type::text as type, sum(amount)::float8 as total
       from fin_family.transactions
       where family_id = ${familyId}
@@ -107,6 +133,12 @@ export async function getCashPosition(familyId: string): Promise<CashPosition> {
         and type in ('income', 'expense')
         and date <= ${today}::date
       group by 1, 2
+    `,
+    sql<{ id: string; pay_date: string; amount: string; note: string | null }[]>`
+      select id, pay_date, amount, note
+      from fin_family.card_payments
+      where family_id = ${familyId} and pay_date <= ${today}::date
+      order by pay_date desc, created_at desc
     `,
   ]);
 
@@ -120,14 +152,23 @@ export async function getCashPosition(familyId: string): Promise<CashPosition> {
     cash: { income: 0, expense: 0 },
     benefit: { income: 0, expense: 0 },
   };
-  for (const row of variableRows) flow[row.wallet][row.type] += Number(row.total);
+  let cardPurchases = 0;
+  for (const row of variableRows) {
+    // compra no cartão não sai da conta: vai para a fatura
+    if (row.wallet === "credit") cardPurchases += row.type === "expense" ? Number(row.total) : 0;
+    else flow[row.wallet][row.type] += Number(row.total);
+  }
+  const cardPaid = cardPaymentRows.reduce((s, p) => s + Number(p.amount), 0);
+  // o pagamento da fatura é a saída de dinheiro da conta
+  flow.cash.expense += cardPaid;
 
   // fixos: soma mês a mês desde o primeiro cadastro (pagamentos adiantados do mês seguinte entram)
   for (let m = firstMonth; m <= nextMonth; m = addMonthsISO(m, 1)) {
     const t = fixedTotals(items, m, today, payments);
     flow.cash.income += t.incomeRealized - t.incomeRealizedBenefit;
     flow.benefit.income += t.incomeRealizedBenefit;
-    flow.cash.expense += t.expenseRealized;
+    flow.cash.expense += t.expenseRealized - t.expenseRealizedCard;
+    cardPurchases += t.expenseRealizedCard;
   }
 
   // o que ainda vai cair/sair até o fim do mês
@@ -138,7 +179,8 @@ export async function getCashPosition(familyId: string): Promise<CashPosition> {
     if (fixedDueDay(item, currentMonth) > todayDay) upcomingIncome[item.wallet] += item.amount;
   }
   const upcomingExpenseCash = buildBills(items, payments, currentMonth, today)
-    .filter((b) => b.status !== "paid" && b.status !== "auto_done")
+    // contas no cartão caem na fatura, não na conta
+    .filter((b) => b.status !== "paid" && b.status !== "auto_done" && !b.item.onCard)
     .reduce((sum, b) => sum + b.item.amount, 0);
 
   const history = adjustmentRows.map(toAdjustment);
@@ -159,25 +201,47 @@ export async function getCashPosition(familyId: string): Promise<CashPosition> {
     };
   };
 
+  const cashPos = position("cash", upcomingExpenseCash);
+  const cardOwn = history.filter((a) => a.wallet === "credit");
+  const cardAdjustments = cardOwn.reduce((sum, a) => sum + a.amount, 0);
+  const debt = round2(cardPurchases - cardPaid + cardAdjustments);
+
   return {
     today,
-    cash: position("cash", upcomingExpenseCash),
+    cash: cashPos,
     benefit: position("benefit", 0),
+    card: {
+      purchases: round2(cardPurchases),
+      payments: round2(cardPaid),
+      adjustments: round2(cardAdjustments),
+      debt,
+      hasAdjustments: cardOwn.length > 0,
+    },
+    free: round2(cashPos.balance - debt),
     history: history.slice(0, 40),
+    cardPayments: cardPaymentRows.slice(0, 20).map((p) => ({
+      id: p.id,
+      date: p.pay_date,
+      amount: Number(p.amount),
+      note: p.note,
+    })),
   };
 }
 
 /** Compara o saldo real informado com o do app e registra a diferença como ajuste. */
 export async function reconcileWallet(data: {
   familyId: string;
-  wallet: Wallet;
+  wallet: PayMethod;
   informed: number;
   note: string | null;
   inDashboard: boolean;
   createdBy: string;
 }) {
   const position = await getCashPosition(data.familyId);
-  const current = position[data.wallet];
+  const current =
+    data.wallet === "credit"
+      ? { balance: position.card.debt, hasAdjustments: position.card.hasAdjustments }
+      : position[data.wallet];
   const informed = round2(data.informed);
   const delta = round2(informed - current.balance);
   const kind: AdjustmentKind = current.hasAdjustments ? "reconciliation" : "opening";
@@ -197,7 +261,7 @@ export async function reconcileWallet(data: {
 
 export async function addManualAdjustment(data: {
   familyId: string;
-  wallet: Wallet;
+  wallet: PayMethod;
   amount: number;
   note: string;
   inDashboard: boolean;
@@ -236,26 +300,33 @@ export async function setAdjustmentInDashboard(familyId: string, id: string, val
 export interface MonthAdjustments {
   cash: { income: number; expense: number };
   benefit: { income: number; expense: number };
+  credit: { income: number; expense: number };
 }
 
 /**
  * Ajustes de caixa marcados para o Painel, por mês (AAAA-MM-01) e carteira:
- * positivo conta como receita do mês, negativo como despesa.
+ * positivo conta como receita do mês, negativo como despesa. No cartão é o
+ * contrário: a fatura maior que o app é gasto não lançado (despesa) e a menor,
+ * estorno (receita).
  */
 export async function getDashboardAdjustments(
   familyId: string,
   fromMonth: string,
   toMonth: string,
 ): Promise<Record<string, MonthAdjustments>> {
-  const rows = await sql<{ ym: string; wallet: Wallet; income: number; expense: number }[]>`
+  const rows = await sql<{ ym: string; wallet: PayMethod; income: number; expense: number }[]>`
     select to_char(adjust_date, 'YYYY-MM') as ym, wallet,
-           coalesce(sum(amount) filter (where amount > 0), 0)::float8 as income,
-           coalesce(-sum(amount) filter (where amount < 0), 0)::float8 as expense
-    from fin_family.cash_adjustments
-    where family_id = ${familyId}
-      and in_dashboard = true
-      and adjust_date >= ${fromMonth}::date
-      and adjust_date < (${toMonth}::date + interval '1 month')
+           coalesce(sum(eff) filter (where eff > 0), 0)::float8 as income,
+           coalesce(-sum(eff) filter (where eff < 0), 0)::float8 as expense
+    from (
+      select adjust_date, wallet,
+             case when wallet = 'credit' then -amount else amount end as eff
+      from fin_family.cash_adjustments
+      where family_id = ${familyId}
+        and in_dashboard = true
+        and adjust_date >= ${fromMonth}::date
+        and adjust_date < (${toMonth}::date + interval '1 month')
+    ) a
     group by 1, 2
   `;
   const result: Record<string, MonthAdjustments> = {};
@@ -263,9 +334,28 @@ export async function getDashboardAdjustments(
     const month = (result[`${r.ym}-01`] ??= {
       cash: { income: 0, expense: 0 },
       benefit: { income: 0, expense: 0 },
+      credit: { income: 0, expense: 0 },
     });
     month[r.wallet].income += Number(r.income);
     month[r.wallet].expense += Number(r.expense);
   }
   return result;
+}
+
+/** Registra o pagamento da fatura: sai dinheiro da conta e a dívida do cartão diminui. */
+export async function addCardPayment(data: {
+  familyId: string;
+  date: string;
+  amount: number;
+  note: string | null;
+  createdBy: string;
+}) {
+  await sql`
+    insert into fin_family.card_payments (family_id, pay_date, amount, note, created_by)
+    values (${data.familyId}, ${data.date}, ${round2(data.amount)}, ${data.note}, ${data.createdBy})
+  `;
+}
+
+export async function removeCardPayment(familyId: string, id: string) {
+  await sql`delete from fin_family.card_payments where family_id = ${familyId} and id = ${id}`;
 }

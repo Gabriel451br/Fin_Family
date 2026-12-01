@@ -6,20 +6,24 @@ import { requirePermission } from "@/lib/permissions";
 import { actionError, type ActionResult } from "@/lib/action-result";
 import { parseMoney } from "@/lib/format";
 import {
+  addCardPayment,
   addManualAdjustment,
   reconcileWallet,
   removeAdjustment,
+  removeCardPayment,
   setAdjustmentInDashboard,
 } from "@/lib/data/cash";
-import type { Wallet } from "@/lib/finance";
+import type { PayMethod } from "@/lib/finance";
 
 function refresh() {
   revalidatePath("/cash");
   revalidatePath("/dashboard");
 }
 
-function readWallet(value: FormDataEntryValue | null): Wallet {
-  if (value !== "cash" && value !== "benefit") throw new Error("Carteira inválida.");
+function readWallet(value: FormDataEntryValue | null): PayMethod {
+  if (value !== "cash" && value !== "benefit" && value !== "credit") {
+    throw new Error("Carteira inválida.");
+  }
   return value;
 }
 
@@ -103,6 +107,43 @@ export async function setAdjustmentInDashboardAction(
   try {
     requirePermission(member, "manage_accounts");
     await setAdjustmentInDashboard(member.family_id, id, value);
+  } catch (err) {
+    return actionError(err);
+  }
+  refresh();
+  return { ok: true };
+}
+
+const DATE_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+
+/** Pagamento da fatura do cartão: sai da conta e reduz o que se deve no cartão. */
+export async function payCardAction(formData: FormData): Promise<ActionResult> {
+  const { user, member } = await requireCurrentMember();
+  try {
+    requirePermission(member, "manage_accounts");
+    const amount = parseMoney(String(formData.get("amount") ?? ""));
+    if (!Number.isFinite(amount) || amount <= 0) throw new Error("Informe o valor pago da fatura.");
+    const date = String(formData.get("date") ?? "");
+    if (!DATE_RE.test(date)) throw new Error("Informe a data do pagamento.");
+    await addCardPayment({
+      familyId: member.family_id,
+      date,
+      amount,
+      note: readNote(formData.get("note")),
+      createdBy: user.id,
+    });
+  } catch (err) {
+    return actionError(err);
+  }
+  refresh();
+  return { ok: true };
+}
+
+export async function removeCardPaymentAction(id: string): Promise<ActionResult> {
+  const { member } = await requireCurrentMember();
+  try {
+    requirePermission(member, "manage_accounts");
+    await removeCardPayment(member.family_id, id);
   } catch (err) {
     return actionError(err);
   }

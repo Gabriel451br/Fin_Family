@@ -16,8 +16,8 @@ import {
   type InvestmentInput,
 } from "@/lib/data/investments";
 
-// Fase 1: renda fixa pós-fixada (CDB, LCI, LCA) a % do CDI
-const KINDS = ["cdb", "lci", "lca"] as const;
+// Fase 1: renda fixa pós-fixada (RDB, CDB, LCI, LCA) a % do CDI
+const KINDS = ["rdb", "cdb", "lci", "lca"] as const;
 type Kind = (typeof KINDS)[number];
 
 const DATE_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
@@ -74,8 +74,18 @@ export async function saveInvestmentAction(
       await updateInvestment(member.family_id, id, input);
     } else {
       const initial = parseMoney(String(formData.get("initial_amount") ?? ""));
-      if (!Number.isFinite(initial) || initial < 0) throw new Error("Informe o valor aplicado.");
-      await createInvestment(member.family_id, user.id, input, initial);
+      if (!Number.isFinite(initial) || initial < 0) throw new Error("Informe o saldo de hoje.");
+
+      // "Há quanto tempo está aplicado": só serve para a estimativa de IR/IOF do saldo inicial
+      const ageDays = Number(formData.get("age_days") ?? 0);
+      if (![0, 90, 270, 540, 800].includes(ageDays)) throw new Error("Tempo de aplicação inválido.");
+      const taxDate =
+        ageDays > 0
+          ? new Date(Date.parse(`${input.startDate}T00:00:00Z`) - ageDays * 86_400_000)
+              .toISOString()
+              .slice(0, 10)
+          : null;
+      await createInvestment(member.family_id, user.id, input, initial, taxDate);
     }
   } catch (err) {
     return actionError(err);

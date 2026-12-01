@@ -19,6 +19,7 @@ import {
 } from "./actions";
 
 const KIND_LABELS: Record<string, string> = {
+  rdb: "RDB",
   cdb: "CDB",
   lci: "LCI",
   lca: "LCA",
@@ -472,7 +473,8 @@ function InvestmentForm({ item, onDone }: { item: InvestmentView | null; onDone:
         </div>
         <div>
           <Label htmlFor="inv-kind">Tipo</Label>
-          <Select id="inv-kind" name="kind" defaultValue={item?.kind ?? "cdb"}>
+          <Select id="inv-kind" name="kind" defaultValue={item?.kind ?? "rdb"}>
+            <option value="rdb">RDB (caixinha)</option>
             <option value="cdb">CDB</option>
             <option value="lci">LCI (isenta de IR)</option>
             <option value="lca">LCA (isenta de IR)</option>
@@ -499,16 +501,31 @@ function InvestmentForm({ item, onDone }: { item: InvestmentView | null; onDone:
         </div>
       </div>
       {!item && (
-        <div className="grid grid-cols-2 gap-3">
+        <>
           <div>
-            <Label htmlFor="inv-initial">Valor aplicado</Label>
+            <Label htmlFor="inv-initial">Saldo hoje</Label>
             <MoneyInput id="inv-initial" name="initial_amount" required />
+            <p className="mt-1 text-xs text-slate-500">
+              Como aparece hoje no app do banco. O rendimento passa a ser contado <strong>a partir
+              de hoje</strong>, com o CDI de cada dia (a variação da Selic entra na conta). Não
+              precisa lançar aportes e resgates antigos.
+            </p>
           </div>
           <div>
-            <Label htmlFor="inv-start">Data do aporte</Label>
-            <Input id="inv-start" name="start_date" type="date" required defaultValue={todayISO()} />
+            <Label htmlFor="inv-age">Há quanto tempo esse dinheiro está aplicado?</Label>
+            <Select id="inv-age" name="age_days" defaultValue="90">
+              <option value="0">Menos de 30 dias</option>
+              <option value="90">1 a 6 meses</option>
+              <option value="270">6 meses a 1 ano</option>
+              <option value="540">1 a 2 anos</option>
+              <option value="800">Mais de 2 anos</option>
+            </Select>
+            <p className="mt-1 text-xs text-slate-500">
+              Só serve para estimar IR e IOF (aproximado, se foram vários aportes).
+            </p>
           </div>
-        </div>
+          <input type="hidden" name="start_date" value={todayISO()} />
+        </>
       )}
       {item && <input type="hidden" name="start_date" value={item.startDate} />}
       <div>

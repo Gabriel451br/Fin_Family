@@ -201,9 +201,9 @@ export async function getInvestmentsOverview(familyId: string): Promise<Investme
       order by is_emergency desc, start_date asc, name asc
     `,
     sql<
-      { id: string; investment_id: string; move_date: string; kind: "deposit" | "withdrawal"; amount: string; note: string | null }[]
+      { id: string; investment_id: string; move_date: string; kind: "deposit" | "withdrawal"; amount: string; note: string | null; tax_date: string | null }[]
     >`
-      select id, investment_id, move_date, kind, amount, note
+      select id, investment_id, move_date, kind, amount, note, tax_date
       from fin_family.investment_movements
       where family_id = ${familyId}
       order by move_date asc, created_at asc
@@ -216,7 +216,9 @@ export async function getInvestmentsOverview(familyId: string): Promise<Investme
     `,
   ]);
 
-  const earliest = rows.reduce((min, r) => (r.start_date < min ? r.start_date : min), today);
+  // CDI desde o primeiro aporte (inclusive aportes lançados com data anterior ao cadastro)
+  const earliestStart = rows.reduce((min, r) => (r.start_date < min ? r.start_date : min), today);
+  const earliest = moveRows.reduce((min, m) => (m.move_date < min ? m.move_date : min), earliestStart);
   // pede o CDI desde um dia antes do primeiro aporte
   const syncFrom = earliest < today ? earliest : addMonthsISO(currentMonthStartISO(), -1);
   const sync = await syncMarketRates(syncFrom);
@@ -237,6 +239,7 @@ export async function getInvestmentsOverview(familyId: string): Promise<Investme
         kind: m.kind,
         amount: Number(m.amount),
         note: m.note,
+        taxDate: m.tax_date,
       }));
     const c = checkRows.find((x) => x.investment_id === r.id);
     const checkpoint: Checkpoint | null = c
@@ -331,6 +334,8 @@ export async function createInvestment(
   createdBy: string,
   input: InvestmentInput,
   initialAmount: number,
+  /** data real da aplicação, só para IR/IOF do saldo inicial (opcional) */
+  initialTaxDate: string | null = null,
 ) {
   const [row] = await sql<{ id: string }[]>`
     insert into fin_family.investments
@@ -346,8 +351,8 @@ export async function createInvestment(
   if (initialAmount > 0) {
     await sql`
       insert into fin_family.investment_movements
-        (family_id, investment_id, move_date, kind, amount, note, created_by)
-      values (${familyId}, ${row.id}, ${input.startDate}, 'deposit', ${initialAmount}, 'Saldo inicial', ${createdBy})
+        (family_id, investment_id, move_date, kind, amount, note, tax_date, created_by)
+      values (${familyId}, ${row.id}, ${input.startDate}, 'deposit', ${initialAmount}, 'Saldo inicial', ${initialTaxDate}, ${createdBy})
     `;
   }
 }

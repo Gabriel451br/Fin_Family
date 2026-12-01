@@ -18,7 +18,7 @@ import {
 } from "@/lib/finance";
 import { listFixedItems } from "@/lib/data/fixed";
 import { listPayments } from "@/lib/data/payments";
-import { getDashboardAdjustments } from "@/lib/data/cash";
+import { getCashPosition, getDashboardAdjustments } from "@/lib/data/cash";
 import { getBudgetLimits } from "@/lib/data/budgets";
 import {
   getExpenseByCategory,
@@ -56,6 +56,10 @@ export interface DashboardData {
   projection: Projection;
   daysLeft: number;
   wallets: { cash: WalletBalance; benefit: WalletBalance };
+  /** gasto no cartão de crédito no mês (vai para a fatura) */
+  card: { spent: number };
+  /** posição de hoje (só no mês atual): conta, fatura do cartão e o que sobra */
+  position: { cash: number; cardDebt: number; free: number } | null;
   /** ajuste de caixa (conciliação) levado para o saldo deste mês; positivo soma, negativo subtrai */
   cashAdjustment: number;
   /** contas a pagar à mão atrasadas ou que vencem em poucos dias (só no mês atual) */
@@ -77,7 +81,7 @@ export async function getDashboardData(
   // no mês atual também olhamos o mês seguinte (contas do dia 1º avisam no fim do mês)
   const paymentsTo = isCurrent ? addMonthsISO(monthStart, 1) : monthStart;
 
-  const [fixedItems, payments, monthlyVariable, byCategory, limits, walletVariable, adjustments] =
+  const [fixedItems, payments, monthlyVariable, byCategory, limits, walletVariable, adjustments, cashPosition] =
     await Promise.all([
     listFixedItems(familyId),
     listPayments(familyId, seriesStart, paymentsTo),
@@ -86,12 +90,17 @@ export async function getDashboardData(
     getBudgetLimits(familyId, monthStart),
     getWalletTotals(familyId, monthStart),
     getDashboardAdjustments(familyId, seriesStart, monthStart),
+    isCurrent ? getCashPosition(familyId) : Promise.resolve(null),
   ]);
 
   const adjIn = (month: string) =>
-    (adjustments[month]?.cash.income ?? 0) + (adjustments[month]?.benefit.income ?? 0);
+    (adjustments[month]?.cash.income ?? 0) +
+    (adjustments[month]?.benefit.income ?? 0) +
+    (adjustments[month]?.credit.income ?? 0);
   const adjOut = (month: string) =>
-    (adjustments[month]?.cash.expense ?? 0) + (adjustments[month]?.benefit.expense ?? 0);
+    (adjustments[month]?.cash.expense ?? 0) +
+    (adjustments[month]?.benefit.expense ?? 0) +
+    (adjustments[month]?.credit.expense ?? 0);
 
   const series: MonthPoint[] = [];
   for (let i = 0; i < 6; i++) {
@@ -164,8 +173,13 @@ export async function getDashboardData(
   const adjMonth = adjustments[monthStart];
   const cashIncome =
     walletVariable.cash.income + (fixed.incomeRealized - fixedBenefitIncome) + (adjMonth?.cash.income ?? 0);
+  // despesas fixas no cartão vão para a fatura, não para a conta
   const cashExpense =
-    walletVariable.cash.expense + fixed.expenseRealized + (adjMonth?.cash.expense ?? 0);
+    walletVariable.cash.expense +
+    (fixed.expenseRealized - fixed.expenseRealizedCard) +
+    (adjMonth?.cash.expense ?? 0);
+  const cardSpent =
+    walletVariable.credit.expense + fixed.expenseRealizedCard + (adjMonth?.credit.expense ?? 0);
   const benefitIncome = walletVariable.benefit.income + fixedBenefitIncome + (adjMonth?.benefit.income ?? 0);
   const benefitExpense = walletVariable.benefit.expense + (adjMonth?.benefit.expense ?? 0);
 
@@ -206,6 +220,14 @@ export async function getDashboardData(
         balance: benefitIncome - benefitExpense,
       },
     },
+    card: { spent: cardSpent },
+    position: cashPosition
+      ? {
+          cash: cashPosition.cash.balance,
+          cardDebt: cashPosition.card.debt,
+          free: cashPosition.free,
+        }
+      : null,
     cashAdjustment: adjIn(monthStart) - adjOut(monthStart),
     alerts,
     bills: {

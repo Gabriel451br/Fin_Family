@@ -13,6 +13,7 @@ interface FixedRow {
   end_date: string | null;
   wallet: Wallet;
   auto_debit: boolean;
+  on_card: boolean;
 }
 
 function toItem(row: FixedRow): FixedItem {
@@ -27,6 +28,7 @@ function toItem(row: FixedRow): FixedItem {
     endDate: row.end_date,
     wallet: row.wallet,
     autoDebit: row.auto_debit,
+    onCard: row.on_card,
   };
 }
 
@@ -34,7 +36,7 @@ function toItem(row: FixedRow): FixedItem {
 export async function listFixedItems(familyId: string): Promise<FixedItem[]> {
   const rows = await sql<FixedRow[]>`
     select id, description, amount, type::text as type, frequency::text as frequency,
-      day_of_month, start_date, end_date, wallet, auto_debit
+      day_of_month, start_date, end_date, wallet, auto_debit, on_card
     from fin_family.recurring_rules
     where family_id = ${familyId} and is_active = true and type in ('income', 'expense')
       and frequency in ('monthly', 'yearly')
@@ -67,6 +69,7 @@ export async function createFixedItem(data: {
   dayOfMonth: number;
   wallet: Wallet;
   autoDebit: boolean;
+  onCard: boolean;
   createdBy: string;
 }) {
   const startDate =
@@ -76,11 +79,11 @@ export async function createFixedItem(data: {
   await sql`
     insert into fin_family.recurring_rules
       (family_id, description, amount, type, frequency, interval_count, day_of_month, start_date,
-       wallet, auto_debit, created_by)
+       wallet, auto_debit, on_card, created_by)
     values (
       ${data.familyId}, ${data.description}, ${data.amount}, ${data.type},
       ${data.frequency}, 1, ${data.dayOfMonth}, ${startDate},
-      ${data.wallet}, ${data.autoDebit}, ${data.createdBy}
+      ${data.wallet}, ${data.autoDebit}, ${data.onCard}, ${data.createdBy}
     )
   `;
 }
@@ -96,6 +99,7 @@ export async function updateFixedItem(
     monthOfYear: number;
     wallet: Wallet;
     autoDebit: boolean;
+    onCard: boolean;
   },
 ) {
   const [row] = await sql<{ frequency: FixedFrequency; start_date: string }[]>`
@@ -113,7 +117,7 @@ export async function updateFixedItem(
     update fin_family.recurring_rules
     set description = ${data.description}, amount = ${data.amount},
         day_of_month = ${data.dayOfMonth}, start_date = ${startDate},
-        wallet = ${data.wallet}, auto_debit = ${data.autoDebit}
+        wallet = ${data.wallet}, auto_debit = ${data.autoDebit}, on_card = ${data.onCard}
     where family_id = ${familyId} and id = ${id}
   `;
 }

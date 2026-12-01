@@ -67,7 +67,8 @@ function StatusLine({ bill, today }: { bill: Bill; today: string }) {
   if (bill.status === "auto_done") {
     return (
       <span className={cls}>
-        <RefreshCw className="h-3.5 w-3.5" aria-hidden /> Debitada automaticamente em{" "}
+        <RefreshCw className="h-3.5 w-3.5" aria-hidden />{" "}
+        {bill.item.onCard ? "Lançada no cartão em" : "Debitada automaticamente em"}{" "}
         {formatDayMonth(bill.dueDate)}
       </span>
     );
@@ -75,7 +76,8 @@ function StatusLine({ bill, today }: { bill: Bill; today: string }) {
   if (bill.status === "auto_scheduled") {
     return (
       <span className={cls}>
-        <RefreshCw className="h-3.5 w-3.5" aria-hidden /> Débito automático {dueText(bill)}
+        <RefreshCw className="h-3.5 w-3.5" aria-hidden />{" "}
+        {bill.item.onCard ? "Cartão de crédito" : "Débito automático"} {dueText(bill)}
       </span>
     );
   }
@@ -679,20 +681,22 @@ function FixedForm({
         </div>
       )}
       {type === "expense" && (
-        <label className="flex items-start gap-3 rounded-lg border border-slate-200 p-3">
-          <input
-            type="checkbox"
-            name="auto_debit"
-            defaultChecked={item?.autoDebit ?? false}
-            className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
-          />
-          <span>
-            <span className="block text-sm font-medium text-slate-900">Débito automático</span>
-            <span className="block text-xs text-slate-500">
-              Cai sozinha na data: não fica como &quot;a pagar&quot; nem gera aviso de vencimento.
-            </span>
-          </span>
-        </label>
+        <div>
+          <Label htmlFor="pay_mode">Como você paga</Label>
+          <Select
+            id="pay_mode"
+            name="pay_mode"
+            defaultValue={item?.onCard ? "card" : item?.autoDebit ? "debit" : "manual"}
+          >
+            <option value="manual">Eu pago (Pix, boleto…) — avisa o vencimento</option>
+            <option value="debit">Débito automático na conta</option>
+            <option value="card">Cartão de crédito (cai na fatura)</option>
+          </Select>
+          <p className="mt-1 text-xs text-slate-500">
+            Débito automático e cartão são automáticos: não ficam como &quot;a pagar&quot; nem geram
+            aviso. No cartão, o valor entra na fatura e só sai da conta quando você paga a fatura.
+          </p>
+        </div>
       )}
       {yearly && !item && (
         <p className="text-xs text-slate-500">

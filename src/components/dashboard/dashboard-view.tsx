@@ -63,7 +63,12 @@ export function DashboardView({
         cashAdjustment={data.cashAdjustment}
       />
 
-      <WalletsCard wallets={data.wallets} currency={currency} />
+      <WalletsCard
+        wallets={data.wallets}
+        card={data.card}
+        position={data.position}
+        currency={currency}
+      />
 
       <BillsCard
         bills={data.bills}

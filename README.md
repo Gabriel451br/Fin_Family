@@ -116,6 +116,10 @@ Cinco telas, pensadas para o celular:
   Em cada ajuste, **Levar para o Painel** faz a diferença entrar no saldo do mês como
   *ajuste de caixa* (receita se positiva, despesa se negativa); o saldo do Caixa não muda.
   Fica na tabela `fin_family.cash_adjustments`, sem mexer em receitas/despesas.
+- **Investimentos / RDB** — aceita **RDB (caixinha)**, CDB, LCI e LCA a % do CDI. O
+  cadastro simples pede só o **saldo de hoje**: o rendimento é contado a partir de hoje com
+  o CDI de cada dia (a variação da Selic/CDI entra na conta) e aportes/resgates novos são
+  lançados daqui para frente. "Há quanto tempo está aplicado" só ajusta a estimativa de IR/IOF.
 - **Investimentos** (menu *Mais*) — fase 1: reserva e aplicações de renda fixa
   pós-fixada (CDB, LCI, LCA a % do CDI). O valor é **estimado por marcação na
   curva** (CDI diário do Banco Central × % contratado sobre os aportes; sempre
@@ -125,6 +129,13 @@ Cinco telas, pensadas para o celular:
   real* recalibra a estimativa com o saldo do banco. Indicadores (Selic, CDI,
   IPCA 12m) vêm da API pública do Banco Central e ficam em cache em
   `fin_family.market_rates`. Cálculo em `src/lib/investments.ts`.
+- **Cartão de crédito** — ao lançar uma despesa escolha **Pago com: Conta, Cartão ou
+  VA/VR** (o app lembra a última escolha). Compra no cartão conta como gasto no Painel
+  na hora, mas **não sai do saldo da conta** até você registrar o pagamento da fatura
+  (*Caixa → Pagar fatura*). Contas fixas também podem ser "Cartão de crédito" (caem na
+  fatura sozinhas). Em *Caixa* aparecem: saldo da conta, **fatura em aberto** (compras −
+  faturas pagas) e o **saldo livre** (conta − fatura). *Conferir fatura* compara com o total
+  devido no app do cartão; a primeira conferência vira o saldo inicial do cartão.
 - **Aviso de vencimento** — no topo do Painel aparecem as contas a pagar à mão
   que já venceram ou vencem em até 3 dias.
 - **Orçamento** — limite mensal por categoria de despesa, com a projeção do mês.

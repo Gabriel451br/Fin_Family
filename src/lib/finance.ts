@@ -6,7 +6,20 @@ export type FixedFrequency = "monthly" | "yearly";
 export type Wallet = "cash" | "benefit";
 
 export const WALLET_LABELS: Record<Wallet, string> = {
-  cash: "Dinheiro",
+  cash: "Conta",
+  benefit: "VA/VR",
+};
+
+/**
+ * Como uma despesa foi paga: na conta (Pix/débito/dinheiro), no cartão de crédito
+ * (só sai da conta quando a fatura é paga) ou com vale (VA/VR).
+ * Receitas só entram em conta ou em vale.
+ */
+export type PayMethod = Wallet | "credit";
+
+export const PAY_METHOD_LABELS: Record<PayMethod, string> = {
+  cash: "Conta",
+  credit: "Cartão",
   benefit: "VA/VR",
 };
 
@@ -27,6 +40,8 @@ export interface FixedItem {
   wallet: Wallet;
   /** despesas: debitada sozinha no vencimento (não precisa lembrar de pagar) */
   autoDebit: boolean;
+  /** despesas: cobrada no cartão de crédito (automática; cai na fatura, não na conta) */
+  onCard: boolean;
 }
 
 /** Pagamento de uma conta fixa em um mês específico. */
@@ -66,6 +81,8 @@ export interface FixedTotals {
   incomeRealizedBenefit: number;
   /** despesas fixas efetivamente pagas (ou debitadas automaticamente) no mês */
   expenseRealized: number;
+  /** parte de expenseRealized que foi no cartão de crédito (vai para a fatura) */
+  expenseRealizedCard: number;
 }
 
 /**
@@ -92,7 +109,12 @@ export function fixedTotals(
     incomeRealized: 0,
     incomeRealizedBenefit: 0,
     expenseRealized: monthPayments.reduce((sum, p) => sum + p.amount, 0),
+    expenseRealizedCard: 0,
   };
+  const cardIds = new Set(items.filter((i) => i.onCard).map((i) => i.id));
+  for (const p of monthPayments) {
+    if (cardIds.has(p.ruleId)) totals.expenseRealizedCard += p.amount;
+  }
 
   const activeExpenseIds = new Set<string>();
   for (const item of items) {
@@ -118,6 +140,7 @@ export function fixedTotals(
           (monthStart === currentMonth && fixedDueDay(item, monthStart) <= todayDay))
       ) {
         totals.expenseRealized += item.amount;
+        if (item.onCard) totals.expenseRealizedCard += item.amount;
       }
     }
   }

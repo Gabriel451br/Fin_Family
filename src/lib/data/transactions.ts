@@ -1,6 +1,6 @@
 import { sql } from "@/lib/db/client";
 import type { Transaction } from "@/lib/types";
-import type { FlowType, Wallet } from "@/lib/finance";
+import type { FlowType, PayMethod } from "@/lib/finance";
 
 export interface TransactionWithDetails extends Transaction {
   category_name: string | null;
@@ -49,7 +49,7 @@ export interface TransactionInput {
   description: string;
   amount: number;
   date: string;
-  wallet: Wallet;
+  wallet: PayMethod;
 }
 
 export async function createTransaction(
@@ -138,6 +138,8 @@ export async function getExpenseByCategory(familyId: string, monthStart: string)
 export interface WalletTotals {
   cash: { income: number; expense: number };
   benefit: { income: number; expense: number };
+  /** compras no cartão de crédito (só despesas) */
+  credit: { income: number; expense: number };
 }
 
 /** Receitas e despesas variáveis do mês separadas entre dinheiro e vale (VA/VR). */
@@ -145,7 +147,7 @@ export async function getWalletTotals(
   familyId: string,
   monthStart: string,
 ): Promise<WalletTotals> {
-  const rows = await sql<{ wallet: Wallet; type: FlowType; total: number }[]>`
+  const rows = await sql<{ wallet: PayMethod; type: FlowType; total: number }[]>`
     select wallet, type::text as type, sum(amount)::float8 as total
     from fin_family.transactions
     where family_id = ${familyId}
@@ -158,6 +160,7 @@ export async function getWalletTotals(
   const totals: WalletTotals = {
     cash: { income: 0, expense: 0 },
     benefit: { income: 0, expense: 0 },
+    credit: { income: 0, expense: 0 },
   };
   for (const row of rows) totals[row.wallet][row.type] = Number(row.total);
   return totals;

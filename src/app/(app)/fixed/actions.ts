@@ -39,7 +39,11 @@ export async function saveFixedAction(
     // dinheiro/vale só faz sentido para receitas; débito automático só para despesas
     const wallet: Wallet =
       type === "income" && formData.get("wallet") === "benefit" ? "benefit" : "cash";
-    const autoDebit = type === "expense" && formData.get("auto_debit") === "on";
+    // despesa: "manual" (eu pago), "debit" (débito automático na conta) ou "card" (cartão de crédito)
+    const payMode = type === "expense" ? String(formData.get("pay_mode") ?? "manual") : "manual";
+    if (!["manual", "debit", "card"].includes(payMode)) throw new Error("Forma de pagamento inválida.");
+    const autoDebit = payMode !== "manual";
+    const onCard = payMode === "card";
 
     const frequency = String(formData.get("frequency") ?? "monthly") as FixedFrequency;
     if (frequency !== "monthly" && frequency !== "yearly") throw new Error("Frequência inválida.");
@@ -62,6 +66,7 @@ export async function saveFixedAction(
         monthOfYear,
         wallet,
         autoDebit,
+        onCard,
       });
     } else {
       await createFixedItem({
@@ -74,6 +79,7 @@ export async function saveFixedAction(
         dayOfMonth,
         wallet,
         autoDebit,
+        onCard,
         createdBy: user.id,
       });
     }

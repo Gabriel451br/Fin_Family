@@ -9,6 +9,7 @@
 
 export type InvestmentKind =
   | "cdb"
+  | "rdb"
   | "lci"
   | "lca"
   | "tesouro_selic"
@@ -27,6 +28,11 @@ export interface Movement {
   kind: "deposit" | "withdrawal";
   amount: number;
   note: string | null;
+  /**
+   * Só para IR/IOF: data em que esse dinheiro foi aplicado de verdade (quando o saldo inicial
+   * já existia antes de começarmos a contar o rendimento). Sem ela vale a data do movimento.
+   */
+  taxDate?: string | null;
 }
 
 export interface Checkpoint {
@@ -101,13 +107,17 @@ function isWeekday(iso: string) {
 }
 
 interface Lot {
+  /** data em que o lote começa a render */
   date: string;
+  /** data usada para a idade do IR/IOF */
+  taxDate: string;
   principal: number;
   value: number;
 }
 
 type Event =
-  | { date: string; type: "deposit" | "withdrawal"; amount: number }
+  | { date: string; type: "deposit"; amount: number; taxDate: string }
+  | { date: string; type: "withdrawal"; amount: number }
   | { date: string; type: "checkpoint"; amount: number };
 
 /**
@@ -123,7 +133,11 @@ function simulate(
 ) {
   const events: Event[] = movements
     .filter((m) => m.date <= asOf)
-    .map((m) => ({ date: m.date, type: m.kind, amount: m.amount }));
+    .map((m): Event =>
+      m.kind === "deposit"
+        ? { date: m.date, type: "deposit", amount: m.amount, taxDate: m.taxDate ?? m.date }
+        : { date: m.date, type: "withdrawal", amount: m.amount },
+    );
   if (checkpoint && checkpoint.date <= asOf) {
     events.push({ date: checkpoint.date, type: "checkpoint", amount: checkpoint.grossBalance });
   }
@@ -150,7 +164,7 @@ function simulate(
   let ei = 0;
   const apply = (e: Event) => {
     if (e.type === "deposit") {
-      lots.push({ date: e.date, principal: e.amount, value: e.amount });
+      lots.push({ date: e.date, taxDate: e.taxDate, principal: e.amount, value: e.amount });
     } else if (e.type === "withdrawal") {
       const total = lots.reduce((s, l) => s + l.value, 0);
       if (total <= 0 || e.amount >= total) {
@@ -168,7 +182,7 @@ function simulate(
         const k = e.amount / total;
         for (const l of lots) l.value *= k;
       } else if (e.amount > 0) {
-        lots.push({ date: e.date, principal: e.amount, value: e.amount });
+        lots.push({ date: e.date, taxDate: e.date, principal: e.amount, value: e.amount });
       }
     }
   };
@@ -204,7 +218,7 @@ export function valueInvestment(args: {
   if (!taxExempt) {
     for (const l of lots) {
       const lotGain = Math.max(0, l.value - l.principal);
-      const age = daysBetween(l.date, asOf);
+      const age = daysBetween(l.taxDate, asOf);
       const lotIof = lotGain * iofRate(age);
       iof += lotIof;
       ir += (lotGain - lotIof) * irRate(age);
