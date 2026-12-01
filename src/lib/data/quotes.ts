@@ -209,6 +209,10 @@ async function readCache(symbols: string[]): Promise<Map<string, MarketQuote>> {
   return out;
 }
 
+/** Códigos cuja busca falhou há pouco (por instância): não seguram a tela de novo por 60 s. */
+const recentFailures = new Map<string, number>();
+const RETRY_AFTER_MS = 60_000;
+
 /**
  * Cotações do cache. O que ainda não tem cotação é buscado na hora (a tela espera, com
  * limite de 6s por fonte); o que está velho é atualizado em segundo plano, depois da página.
@@ -218,12 +222,18 @@ export async function getQuotes(symbols: string[]): Promise<Map<string, MarketQu
   const unique = [...new Set(symbols)];
   try {
     let cache = await readCache(unique);
-    const missing = unique.filter((s) => !cache.has(s));
+    const missing = unique.filter(
+      (s) => !cache.has(s) && Date.now() - (recentFailures.get(s) ?? 0) > RETRY_AFTER_MS,
+    );
     const ttl = ttlSeconds();
     const stale = unique.filter((s) => cache.has(s) && (cache.get(s)?.ageSeconds ?? 0) > ttl);
 
     if (missing.length > 0) {
-      await refreshQuotes(missing);
+      const status = await refreshQuotes(missing);
+      for (const [symbol, result] of Object.entries(status)) {
+        if (result === "ok") recentFailures.delete(symbol);
+        else recentFailures.set(symbol, Date.now());
+      }
       cache = await readCache(unique);
     }
     if (stale.length > 0) {

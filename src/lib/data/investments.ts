@@ -13,7 +13,9 @@ import {
   type Movement,
   type Valuation,
 } from "@/lib/investments";
-import { getDashboardData } from "@/lib/data/dashboard";
+import { listFixedItems } from "@/lib/data/fixed";
+import { getMonthlyVariableTotals } from "@/lib/data/transactions";
+import { fixedActiveInMonth } from "@/lib/finance";
 
 /* ----------------------------- indicadores (BCB) ----------------------------- */
 
@@ -147,33 +149,56 @@ export interface Indicators {
 }
 
 async function getIndicators(): Promise<Indicators> {
-  // meta vigente hoje; se só houver datas futuras no cache, usa a mais próxima
-  const [selicNow] = await sql<{ value: string }[]>`
-    select value from fin_family.market_rates
-    where series = 'selic_meta' and ref_date <= current_date
-    order by ref_date desc limit 1
+  // Uma única consulta para tudo (cada ida ao banco custa tempo):
+  //  selic: meta vigente hoje; selic_next: a mais próxima, usada se só houver datas futuras;
+  //  cdi: última taxa diária; ipca: últimas 12 variações mensais.
+  const rows = await sql<{ k: string; ref_date: string; value: string }[]>`
+    (select 'selic' as k, ref_date, value from fin_family.market_rates
+      where series = 'selic_meta' and ref_date <= current_date order by ref_date desc limit 1)
+    union all
+    (select 'selic_next', ref_date, value from fin_family.market_rates
+      where series = 'selic_meta' order by ref_date asc limit 1)
+    union all
+    (select 'cdi', ref_date, value from fin_family.market_rates
+      where series = 'cdi_daily' order by ref_date desc limit 1)
+    union all
+    (select 'ipca', ref_date, value from fin_family.market_rates
+      where series = 'ipca_monthly' order by ref_date desc limit 12)
   `;
-  const [selicNext] = selicNow
-    ? [undefined]
-    : await sql<{ value: string }[]>`
-        select value from fin_family.market_rates
-        where series = 'selic_meta' order by ref_date asc limit 1
-      `;
-  const selic = selicNow ?? selicNext;
-  const [cdi] = await sql<{ ref_date: string; value: string }[]>`
-    select ref_date, value from fin_family.market_rates
-    where series = 'cdi_daily' order by ref_date desc limit 1
-  `;
-  const ipca = await sql<{ value: string }[]>`
-    select value from fin_family.market_rates
-    where series = 'ipca_monthly' order by ref_date desc limit 12
-  `;
+  const first = (k: string) => rows.find((r) => r.k === k);
+  const selic = first("selic") ?? first("selic_next");
+  const cdi = first("cdi");
+  const ipca = rows.filter((r) => r.k === "ipca");
   return {
     selic: selic ? Number(selic.value) : null,
     cdiAnnual: cdi ? annualizeDaily(Number(cdi.value)) : null,
     cdiDate: cdi?.ref_date ?? null,
     ipca12m: ipca.length === 12 ? accumulate(ipca.map((r) => Number(r.value))) : null,
   };
+}
+
+/**
+ * Despesa mensal média dos últimos 3 meses fechados (variáveis lançadas + contas fixas
+ * previstas do mês), para saber quantos meses a reserva cobre. Duas consultas leves em vez
+ * de montar o Painel inteiro. Sem histórico, usa o mês atual.
+ */
+async function getAverageMonthlyExpense(familyId: string): Promise<number> {
+  const current = currentMonthStartISO();
+  const first = addMonthsISO(current, -3);
+  const [items, variable] = await Promise.all([
+    listFixedItems(familyId),
+    getMonthlyVariableTotals(familyId, first, current),
+  ]);
+  const monthExpense = (month: string) =>
+    (variable[month]?.expense ?? 0) +
+    items
+      .filter((i) => i.type === "expense" && fixedActiveInMonth(i, month))
+      .reduce((sum, i) => sum + i.amount, 0);
+
+  const closed = [-3, -2, -1].map((d) => monthExpense(addMonthsISO(current, d))).filter((v) => v > 0);
+  return closed.length > 0
+    ? closed.reduce((sum, v) => sum + v, 0) / closed.length
+    : monthExpense(current);
 }
 
 /* ------------------------------- aplicações ------------------------------- */
@@ -270,15 +295,15 @@ export async function getInvestmentsOverview(familyId: string): Promise<Investme
   const sync = await timed("investimentos: indicadores BCB", 10_000, () =>
     ensureMarketRates(syncFrom),
   ).catch(() => ({ ok: false }));
-  const [cdi, indicators, dash] = await Promise.all([
+  const [cdi, indicators, monthlyExpense] = await Promise.all([
     timed("investimentos: série do CDI", 12_000, () => getCdiSeries(syncFrom)),
     timed("investimentos: indicadores", 12_000, () => getIndicators()).catch(
       (): Indicators => ({ selic: null, cdiAnnual: null, cdiDate: null, ipca12m: null }),
     ),
     // só serve para a cobertura da reserva; se falhar, a tela segue sem essa parte
-    timed("investimentos: despesa média (painel)", 6_000, () =>
-      getDashboardData(familyId, currentMonthStartISO()),
-    ).catch(() => null),
+    timed("investimentos: despesa média", 6_000, () => getAverageMonthlyExpense(familyId)).catch(
+      () => 0,
+    ),
   ]);
 
   const lastCdiDaily = cdi.length ? cdi[cdi.length - 1].rate : null;
@@ -329,11 +354,6 @@ export async function getInvestmentsOverview(familyId: string): Promise<Investme
   const gain = sum((i) => i.valuation.gain);
   const benchGain = sum((i) => i.valuation.benchGain);
 
-  // despesa mensal média dos 3 últimos meses fechados (cai para a projeção do mês se não há histórico)
-  const closed = (dash?.series.slice(2, 5) ?? []).map((p) => p.expense).filter((v) => v > 0);
-  const monthlyExpense = closed.length
-    ? closed.reduce((s, v) => s + v, 0) / closed.length
-    : (dash?.projection.expensePlanned ?? 0);
   const reserveItems = items.filter((i) => i.isEmergency);
   const reserveNet = reserveItems.reduce((s, i) => s + i.valuation.net, 0);
 

@@ -157,7 +157,8 @@ Tabelas: `equity_trades`, `market_quotes`. Cálculo em `src/lib/equities.ts`.
 ### Robustez (servidor sem estado)
 Na Vercel a função "congela" entre acessos e conexões paradas com o banco podem morrer sem
 aviso, deixando a página esperando até o limite de 300 s. Por isso o cliente do banco descarta
-conexões ociosas (`idle_timeout`), cada etapa de Investimentos tem limite de tempo
+conexões ociosas (`idle_timeout`), usa uma consulta por vez em cada conexão (`max_pipeline: 0`,
+porque o pooler do Supabase em modo transação pode travar com consultas empilhadas), cada etapa de Investimentos tem limite de tempo
 (`src/lib/timeout.ts`) e cai para um valor padrão quando não é essencial, Painel, Caixa e
 Investimentos têm tempo máximo de 25 s, e `src/app/(app)/error.tsx` mostra uma mensagem em
 português com o código do erro. Etapas lentas ou que falham aparecem nos logs da Vercel

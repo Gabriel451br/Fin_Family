@@ -18,6 +18,10 @@ function createSqlClient() {
     // Na Vercel a função "congela" entre acessos e conexões paradas podem morrer sem avisar;
     // a próxima consulta nelas ficaria esperando para sempre. Por isso fechamos conexões
     // ociosas cedo, reciclamos as antigas e não esperamos mais de 10 s para conectar.
+    // Uma consulta por vez em cada conexão (sem "empilhar" várias na mesma): o pooler do
+    // Supabase em modo transação pode travar quando recebe consultas encadeadas.
+    // (opção existe no driver mas não está nos tipos)
+    ...({ max_pipeline: 0 } as object),
     idle_timeout: 20,
     max_lifetime: 60 * 10,
     connect_timeout: 10,
