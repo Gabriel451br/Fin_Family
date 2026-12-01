@@ -96,9 +96,10 @@ Para o mês atual, de cima para baixo:
 1. **Avisos de vencimento** — contas a pagar à mão que já venceram ou vencem em até 3 dias.
 2. **Em caixa hoje** — Banco e VA/VR lado a lado, fatura do cartão em aberto e **saldo livre**
    (banco − fatura). É a posição real e não zera na virada do mês.
-3. **Cenário atual e projeção** — hoje × fim do mês (banco, VA/VR, fatura, gastos variáveis
-   previstos pelo orçamento e saldo livre) e a lista do que ainda vai cair ou sair. Conforme as
-   datas passam e as contas são pagas, cada item sai da lista e entra no caixa de hoje.
+3. **Projeção do mês** — dois números: **Realizado** (saldo livre hoje) e **Projeção** (saldo
+   livre no fim do mês). Em **Ver detalhes**: banco, VA/VR, fatura, gastos variáveis previstos
+   pelo orçamento e a lista do que ainda vai cair ou sair. Conforme as datas passam e as contas
+   são pagas, cada item sai da lista e entra no realizado.
 4. **Resultado do mês** — receitas − despesas realizadas (inclui o que foi no cartão), com o
    ajuste de caixa levado da conciliação, se houver.
 5. Gráfico dos últimos 6 meses, para onde foi o dinheiro por categoria e o **orçamento do mês**.
