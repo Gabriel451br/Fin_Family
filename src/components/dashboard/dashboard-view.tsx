@@ -9,6 +9,8 @@ import { BudgetProjection } from "./budget-projection";
 import { BillsCard } from "./bills-card";
 import { DueAlerts } from "./due-alerts";
 import { WalletsCard } from "./wallets-card";
+import { CashTodayCard } from "./cash-today-card";
+import { CashProjectionCard } from "./cash-projection-card";
 import { monthParam } from "@/lib/format";
 
 export function DashboardView({
@@ -53,6 +55,13 @@ export function DashboardView({
         </div>
       )}
 
+      {data.position && (
+        <>
+          <CashTodayCard position={data.position} currency={currency} />
+          <CashProjectionCard position={data.position} currency={currency} />
+        </>
+      )}
+
       <SummaryCards
         income={data.realized.income}
         expense={data.realized.expense}
@@ -66,7 +75,6 @@ export function DashboardView({
       <WalletsCard
         wallets={data.wallets}
         card={data.card}
-        position={data.position}
         currency={currency}
       />
 

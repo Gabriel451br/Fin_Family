@@ -21,15 +21,15 @@ export function SummaryCards({
   const caption = isFuture
     ? "Ainda não aconteceu — veja a projeção abaixo"
     : isCurrent
-      ? "Realizado até hoje"
-      : "Realizado no mês";
+      ? "Receitas − despesas até hoje (inclui o que foi no cartão)"
+      : "Receitas − despesas realizadas no mês";
   const negative = balance < 0;
 
   return (
     <div className="space-y-3">
       <div className="rounded-2xl border border-slate-200 bg-white p-5">
         <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-          Saldo do mês
+          Resultado do mês
         </p>
         <p className="mt-1 text-4xl font-semibold tabular-nums text-slate-900">
           {negative ? "−" : ""}

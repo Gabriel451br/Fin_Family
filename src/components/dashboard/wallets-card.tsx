@@ -5,19 +5,16 @@ import { WALLET_LABELS } from "@/lib/finance";
 import type { DashboardData } from "@/lib/data/dashboard";
 
 /**
- * Onde está o dinheiro: posição de hoje (conta, fatura do cartão e o que sobra)
- * e o movimento do mês separado entre conta e vale. O saldo do mês (acima)
- * continua somando tudo, inclusive o que foi no cartão.
+ * Movimento do mês separado entre conta e vale, mais o gasto no cartão. A posição real
+ * de caixa fica em CashTodayCard.
  */
 export function WalletsCard({
   wallets,
   card,
-  position,
   currency,
 }: {
   wallets: DashboardData["wallets"];
   card: DashboardData["card"];
-  position: DashboardData["position"];
   currency: string;
 }) {
   const items = [
@@ -28,34 +25,10 @@ export function WalletsCard({
 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-5">
-      <h2 className="text-sm font-semibold text-slate-900">Conta, cartão e vale</h2>
+      <h2 className="text-sm font-semibold text-slate-900">Movimento do mês</h2>
 
-      {position && (
-        <div className="mt-3 rounded-xl bg-slate-50 p-3">
-          <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Hoje</p>
-          <dl className="mt-2 space-y-1.5 text-sm">
-            <div className="flex items-baseline justify-between gap-3">
-              <dt className="text-slate-600">Em conta (estimado)</dt>
-              <dd className="font-medium tabular-nums text-slate-900">{money(position.cash)}</dd>
-            </div>
-            <div className="flex items-baseline justify-between gap-3">
-              <dt className="text-slate-600">Fatura do cartão em aberto</dt>
-              <dd className="font-medium tabular-nums text-slate-900">
-                −{formatCurrency(position.cardDebt, currency)}
-              </dd>
-            </div>
-            <div className="flex items-baseline justify-between gap-3 border-t border-slate-200 pt-1.5">
-              <dt className="font-medium text-slate-900">Saldo livre</dt>
-              <dd className="text-base font-semibold tabular-nums text-slate-900">
-                {money(position.free)}
-              </dd>
-            </div>
-          </dl>
-        </div>
-      )}
-
-      <p className="mb-2 mt-4 text-xs font-medium uppercase tracking-wide text-slate-500">
-        Movimento do mês
+      <p className="mb-2 mt-1 text-xs text-slate-500">
+        O que entrou e saiu da conta e do vale neste mês (não é o saldo em caixa).
       </p>
       <div className="grid grid-cols-2 gap-3">
         {items.map(({ key, data }) => (

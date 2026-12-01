@@ -3,6 +3,7 @@ import { addMonthsISO, currentMonthStartISO, todayISO } from "@/lib/format";
 import {
   buildBills,
   fixedActiveInMonth,
+  fixedDueDate,
   fixedDueDay,
   fixedTotals,
   type PayMethod,
@@ -57,7 +58,23 @@ export interface CardPosition {
   adjustments: number;
   /** quanto se deve hoje = compras − pagamentos + ajustes */
   debt: number;
+  /** contas fixas no cartão que ainda vão cair na fatura até o fim do mês */
+  upcoming: number;
   hasAdjustments: boolean;
+}
+
+/** Um crédito ou débito que ainda vai acontecer até o fim do mês. */
+export interface UpcomingMove {
+  id: string;
+  name: string;
+  date: string;
+  amount: number;
+  direction: "in" | "out";
+  /** onde acontece: conta, vale ou fatura do cartão */
+  channel: "cash" | "benefit" | "card";
+  /** como acontece: a pagar à mão, débito automático, cartão ou receita fixa */
+  how: "income" | "manual" | "auto" | "card";
+  overdue: boolean;
 }
 
 export interface CardPayment {
@@ -76,6 +93,8 @@ export interface CashPosition {
   free: number;
   history: CashAdjustment[];
   cardPayments: CardPayment[];
+  /** o que ainda cai/sai até o fim do mês, em ordem de data */
+  upcoming: UpcomingMove[];
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -174,13 +193,46 @@ export async function getCashPosition(familyId: string): Promise<CashPosition> {
   // o que ainda vai cair/sair até o fim do mês
   const todayDay = Number(today.slice(8, 10));
   const upcomingIncome = { cash: 0, benefit: 0 };
+  const upcoming: UpcomingMove[] = [];
   for (const item of items) {
     if (item.type !== "income" || !fixedActiveInMonth(item, currentMonth)) continue;
-    if (fixedDueDay(item, currentMonth) > todayDay) upcomingIncome[item.wallet] += item.amount;
+    if (fixedDueDay(item, currentMonth) > todayDay) {
+      upcomingIncome[item.wallet] += item.amount;
+      upcoming.push({
+        id: `in-${item.id}`,
+        name: item.description,
+        date: fixedDueDate(item, currentMonth),
+        amount: item.amount,
+        direction: "in",
+        channel: item.wallet,
+        how: "income",
+        overdue: false,
+      });
+    }
   }
-  const upcomingExpenseCash = buildBills(items, payments, currentMonth, today)
-    // contas no cartão caem na fatura, não na conta
-    .filter((b) => b.status !== "paid" && b.status !== "auto_done" && !b.item.onCard)
+  // contas do mês ainda não realizadas (a pagar à mão, débito automático ou no cartão)
+  const pendingBills = buildBills(items, payments, currentMonth, today).filter(
+    (b) => b.status !== "paid" && b.status !== "auto_done",
+  );
+  for (const b of pendingBills) {
+    upcoming.push({
+      id: `out-${b.item.id}`,
+      name: b.item.description,
+      date: b.dueDate,
+      amount: b.item.amount,
+      direction: "out",
+      // contas no cartão caem na fatura, não na conta
+      channel: b.item.onCard ? "card" : "cash",
+      how: b.item.onCard ? "card" : b.item.autoDebit ? "auto" : "manual",
+      overdue: b.status === "overdue",
+    });
+  }
+  upcoming.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
+  const upcomingExpenseCash = pendingBills
+    .filter((b) => !b.item.onCard)
+    .reduce((sum, b) => sum + b.item.amount, 0);
+  const upcomingCard = pendingBills
+    .filter((b) => b.item.onCard)
     .reduce((sum, b) => sum + b.item.amount, 0);
 
   const history = adjustmentRows.map(toAdjustment);
@@ -215,6 +267,7 @@ export async function getCashPosition(familyId: string): Promise<CashPosition> {
       payments: round2(cardPaid),
       adjustments: round2(cardAdjustments),
       debt,
+      upcoming: round2(upcomingCard),
       hasAdjustments: cardOwn.length > 0,
     },
     free: round2(cashPos.balance - debt),
@@ -225,6 +278,7 @@ export async function getCashPosition(familyId: string): Promise<CashPosition> {
       amount: Number(p.amount),
       note: p.note,
     })),
+    upcoming,
   };
 }
 

@@ -18,7 +18,11 @@ import {
 } from "@/lib/finance";
 import { listFixedItems } from "@/lib/data/fixed";
 import { listPayments } from "@/lib/data/payments";
-import { getCashPosition, getDashboardAdjustments } from "@/lib/data/cash";
+import {
+  getCashPosition,
+  getDashboardAdjustments,
+  type UpcomingMove,
+} from "@/lib/data/cash";
 import { getBudgetLimits } from "@/lib/data/budgets";
 import {
   getExpenseByCategory,
@@ -44,6 +48,28 @@ export interface WalletBalance {
   balance: number;
 }
 
+/** Caixa de hoje e projeção até o fim do mês (só no mês atual). */
+export interface CashSnapshot {
+  /** saldo da conta (banco) hoje */
+  bank: number;
+  /** saldo de VA/VR hoje */
+  benefit: number;
+  /** fatura do cartão em aberto */
+  cardDebt: number;
+  /** o que sobra de verdade: banco − fatura (VA/VR não paga fatura) */
+  free: number;
+  projection: {
+    bank: number;
+    benefit: number;
+    cardDebt: number;
+    /** orçamento variável que ainda deve ser gasto no mês */
+    variableBudget: number;
+    free: number;
+  };
+  /** receitas e contas que ainda vão cair/sair até o fim do mês */
+  upcoming: UpcomingMove[];
+}
+
 export interface DashboardData {
   month: string;
   isCurrent: boolean;
@@ -59,7 +85,7 @@ export interface DashboardData {
   /** gasto no cartão de crédito no mês (vai para a fatura) */
   card: { spent: number };
   /** posição de hoje (só no mês atual): conta, fatura do cartão e o que sobra */
-  position: { cash: number; cardDebt: number; free: number } | null;
+  position: CashSnapshot | null;
   /** ajuste de caixa (conciliação) levado para o saldo deste mês; positivo soma, negativo subtrai */
   cashAdjustment: number;
   /** contas a pagar à mão atrasadas ou que vencem em poucos dias (só no mês atual) */
@@ -222,11 +248,25 @@ export async function getDashboardData(
     },
     card: { spent: cardSpent },
     position: cashPosition
-      ? {
-          cash: cashPosition.cash.balance,
-          cardDebt: cashPosition.card.debt,
-          free: cashPosition.free,
-        }
+      ? (() => {
+          const variableBudget = budgetRows.reduce((sum, r) => sum + Math.max(0, r.remaining), 0);
+          const projBank = cashPosition.cash.forecast;
+          const projCard = cashPosition.card.debt + cashPosition.card.upcoming;
+          return {
+            bank: cashPosition.cash.balance,
+            benefit: cashPosition.benefit.balance,
+            cardDebt: cashPosition.card.debt,
+            free: cashPosition.free,
+            projection: {
+              bank: projBank,
+              benefit: cashPosition.benefit.forecast,
+              cardDebt: projCard,
+              variableBudget,
+              free: projBank - projCard - variableBudget,
+            },
+            upcoming: cashPosition.upcoming,
+          };
+        })()
       : null,
     cashAdjustment: adjIn(monthStart) - adjOut(monthStart),
     alerts,

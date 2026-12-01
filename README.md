@@ -89,6 +89,12 @@ Se precisar recriar o projeto do zero (por exemplo em outra conta):
 
 Cinco telas, pensadas para o celular:
 
+- **Painel (caixa de hoje)** — abre com **Em caixa hoje**: Banco e VA/VR lado a lado, fatura
+  do cartão em aberto e o saldo livre (banco − fatura); é a posição real e não zera na virada
+  do mês. Logo abaixo, **Cenário atual e projeção**: hoje × fim do mês (banco, VA/VR, fatura,
+  gastos variáveis previstos pelo orçamento e saldo livre) e a lista do que ainda vai cair ou
+  sair; conforme as datas passam e as contas são pagas, os itens saem da lista e entram no
+  caixa de hoje. O antigo "Saldo do mês" virou **Resultado do mês** (receitas − despesas).
 - **Painel** — o que já aconteceu no mês: saldo, receitas e despesas (números),
   gráfico dos últimos 6 meses e para onde foi o dinheiro por categoria. Logo
   abaixo, **Orçamento e projeção do mês**: quanto falta de cada orçamento e o
