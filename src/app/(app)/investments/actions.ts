@@ -1,10 +1,11 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { refreshApp } from "@/lib/revalidate";
 import { requireCurrentMember } from "@/lib/auth";
 import { requirePermission } from "@/lib/permissions";
 import { actionError, type ActionResult } from "@/lib/action-result";
 import { parseMoney } from "@/lib/format";
+import { readDate, readNote } from "@/lib/validation";
 import {
   addMovement,
   createInvestment,
@@ -19,18 +20,6 @@ import {
 // Fase 1: renda fixa pós-fixada (RDB, CDB, LCI, LCA) a % do CDI
 const KINDS = ["rdb", "cdb", "lci", "lca"] as const;
 type Kind = (typeof KINDS)[number];
-
-const DATE_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
-
-function refresh() {
-  revalidatePath("/investments");
-}
-
-function readDate(value: FormDataEntryValue | null, label: string) {
-  const date = String(value ?? "");
-  if (!DATE_RE.test(date)) throw new Error(`Informe ${label}.`);
-  return date;
-}
 
 function readInput(formData: FormData): InvestmentInput {
   const name = String(formData.get("name") ?? "").trim();
@@ -90,7 +79,7 @@ export async function saveInvestmentAction(
   } catch (err) {
     return actionError(err);
   }
-  refresh();
+  refreshApp();
   return { ok: true };
 }
 
@@ -102,7 +91,7 @@ export async function removeInvestmentAction(id: string): Promise<ActionResult> 
   } catch (err) {
     return actionError(err);
   }
-  refresh();
+  refreshApp();
   return { ok: true };
 }
 
@@ -123,13 +112,13 @@ export async function addMovementAction(
       date: readDate(formData.get("date"), "a data"),
       kind,
       amount,
-      note: String(formData.get("note") ?? "").trim().slice(0, 80) || null,
+      note: readNote(formData.get("note"), 80),
       createdBy: user.id,
     });
   } catch (err) {
     return actionError(err);
   }
-  refresh();
+  refreshApp();
   return { ok: true };
 }
 
@@ -141,7 +130,7 @@ export async function removeMovementAction(id: string): Promise<ActionResult> {
   } catch (err) {
     return actionError(err);
   }
-  refresh();
+  refreshApp();
   return { ok: true };
 }
 
@@ -165,7 +154,7 @@ export async function saveCheckpointAction(
   } catch (err) {
     return actionError(err);
   }
-  refresh();
+  refreshApp();
   return { ok: true };
 }
 
@@ -177,6 +166,6 @@ export async function removeCheckpointAction(id: string): Promise<ActionResult> 
   } catch (err) {
     return actionError(err);
   }
-  refresh();
+  refreshApp();
   return { ok: true };
 }

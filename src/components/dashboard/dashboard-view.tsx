@@ -5,13 +5,10 @@ import type { DashboardData } from "@/lib/data/dashboard";
 import { SummaryCards } from "./summary-cards";
 import { MonthlyChart } from "./monthly-chart";
 import { ExpenseBreakdown } from "./expense-breakdown";
-import { BudgetProjection } from "./budget-projection";
-import { BillsCard } from "./bills-card";
+import { BudgetCard, MonthProjectionCard } from "./budget-cards";
 import { DueAlerts } from "./due-alerts";
-import { WalletsCard } from "./wallets-card";
 import { CashTodayCard } from "./cash-today-card";
 import { CashProjectionCard } from "./cash-projection-card";
-import { monthParam } from "@/lib/format";
 
 export function DashboardView({
   data,
@@ -70,19 +67,10 @@ export function DashboardView({
         isCurrent={data.isCurrent}
         isFuture={isFuture}
         cashAdjustment={data.cashAdjustment}
+        cardSpent={data.card.spent}
       />
 
-      <WalletsCard
-        wallets={data.wallets}
-        card={data.card}
-        currency={currency}
-      />
-
-      <BillsCard
-        bills={data.bills}
-        currency={currency}
-        monthParam={data.isCurrent ? null : monthParam(data.month)}
-      />
+      {isFuture && <MonthProjectionCard data={data} currency={currency} />}
 
       <section className="rounded-2xl border border-slate-200 bg-white p-5">
         <h2 className="mb-3 text-sm font-semibold text-slate-900">Últimos 6 meses</h2>
@@ -95,12 +83,7 @@ export function DashboardView({
         <ExpenseBreakdown slices={data.expenseSlices} currency={currency} />
       </section>
 
-      <div className="pt-2">
-        <h2 className="mb-3 px-1 text-base font-semibold text-slate-900">
-          Orçamento e projeção do mês
-        </h2>
-        <BudgetProjection data={data} currency={currency} canEdit={canEditBudget} />
-      </div>
+      <BudgetCard data={data} currency={currency} canEdit={canEditBudget} />
     </div>
   );
 }

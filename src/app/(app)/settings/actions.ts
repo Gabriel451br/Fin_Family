@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { refreshApp } from "@/lib/revalidate";
 import { requireCurrentMember } from "@/lib/auth";
 import { requirePermission, PermissionError } from "@/lib/permissions";
 import { updateFamilySettings } from "@/lib/data/families";
@@ -27,7 +27,6 @@ export async function updateFamilySettingsAction(
     if (err instanceof Error) return { error: err.message };
     return { error: "Erro inesperado." };
   }
-  revalidatePath("/settings");
-  revalidatePath("/dashboard");
+  refreshApp();
   return { success: true };
 }

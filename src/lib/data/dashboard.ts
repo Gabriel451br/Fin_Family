@@ -1,6 +1,7 @@
 import {
   addMonthsISO,
   currentMonthStartISO,
+  daysInMonth,
   formatMonthShort,
   todayISO,
 } from "@/lib/format";
@@ -10,8 +11,6 @@ import {
   buildBills,
   buildDueAlerts,
   fixedTotals,
-  summarizeBills,
-  type BillSummary,
   type BudgetRow,
   type DueAlert,
   type Projection,
@@ -40,12 +39,6 @@ export interface MonthPoint {
 export interface ExpenseSlice {
   name: string;
   amount: number;
-}
-
-export interface WalletBalance {
-  income: number;
-  expense: number;
-  balance: number;
 }
 
 /** Caixa de hoje e projeção até o fim do mês (só no mês atual). */
@@ -81,7 +74,6 @@ export interface DashboardData {
   budgetTotals: { limit: number; spent: number };
   projection: Projection;
   daysLeft: number;
-  wallets: { cash: WalletBalance; benefit: WalletBalance };
   /** gasto no cartão de crédito no mês (vai para a fatura) */
   card: { spent: number };
   /** posição de hoje (só no mês atual): conta, fatura do cartão e o que sobra */
@@ -90,7 +82,6 @@ export interface DashboardData {
   cashAdjustment: number;
   /** contas a pagar à mão atrasadas ou que vencem em poucos dias (só no mês atual) */
   alerts: DueAlert[];
-  bills: BillSummary & { nextDue: { name: string; amount: number; dueDate: string } | null };
 }
 
 const MAX_SLICES = 6;
@@ -181,9 +172,7 @@ export async function getDashboardData(
   });
 
   const isPast = monthStart < currentMonth;
-  const lastDay = new Date(
-    Date.UTC(Number(monthStart.slice(0, 4)), Number(monthStart.slice(5, 7)), 0),
-  ).getUTCDate();
+  const lastDay = daysInMonth(monthStart);
   const daysLeft = isCurrent
     ? lastDay - Number(today.slice(8, 10))
     : isPast
@@ -191,23 +180,11 @@ export async function getDashboardData(
       : lastDay;
 
   const bills = buildBills(fixedItems, payments, monthStart, today);
-  const nextBill =
-    bills.find((b) => ["overdue", "today", "upcoming"].includes(b.status)) ?? null;
-
-  // Dinheiro x VA/VR: variáveis por carteira + receitas fixas de vale; despesas fixas são em dinheiro
-  const fixedBenefitIncome = fixed.incomeRealizedBenefit;
-  const adjMonth = adjustments[monthStart];
-  const cashIncome =
-    walletVariable.cash.income + (fixed.incomeRealized - fixedBenefitIncome) + (adjMonth?.cash.income ?? 0);
-  // despesas fixas no cartão vão para a fatura, não para a conta
-  const cashExpense =
-    walletVariable.cash.expense +
-    (fixed.expenseRealized - fixed.expenseRealizedCard) +
-    (adjMonth?.cash.expense ?? 0);
+  // gasto no cartão de crédito no mês (já está nas despesas; vai para a fatura)
   const cardSpent =
-    walletVariable.credit.expense + fixed.expenseRealizedCard + (adjMonth?.credit.expense ?? 0);
-  const benefitIncome = walletVariable.benefit.income + fixedBenefitIncome + (adjMonth?.benefit.income ?? 0);
-  const benefitExpense = walletVariable.benefit.expense + (adjMonth?.benefit.expense ?? 0);
+    walletVariable.credit.expense +
+    fixed.expenseRealizedCard +
+    (adjustments[monthStart]?.credit.expense ?? 0);
 
   const alerts = isCurrent
     ? buildDueAlerts(
@@ -238,14 +215,6 @@ export async function getDashboardData(
     },
     projection,
     daysLeft,
-    wallets: {
-      cash: { income: cashIncome, expense: cashExpense, balance: cashIncome - cashExpense },
-      benefit: {
-        income: benefitIncome,
-        expense: benefitExpense,
-        balance: benefitIncome - benefitExpense,
-      },
-    },
     card: { spent: cardSpent },
     position: cashPosition
       ? (() => {
@@ -270,15 +239,5 @@ export async function getDashboardData(
       : null,
     cashAdjustment: adjIn(monthStart) - adjOut(monthStart),
     alerts,
-    bills: {
-      ...summarizeBills(bills),
-      nextDue: nextBill
-        ? {
-            name: nextBill.item.description,
-            amount: nextBill.item.amount,
-            dueDate: nextBill.dueDate,
-          }
-        : null,
-    },
   };
 }

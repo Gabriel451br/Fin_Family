@@ -5,7 +5,7 @@ import { getBudgetLimits } from "@/lib/data/budgets";
 import { getDashboardData } from "@/lib/data/dashboard";
 import { currentMonthStartISO } from "@/lib/format";
 import { PageHeader } from "@/components/page-header";
-import { BudgetProjection } from "@/components/dashboard/budget-projection";
+import { BudgetCard } from "@/components/dashboard/budget-cards";
 import { BudgetForm } from "./budget-form";
 
 export default async function BudgetsPage() {
@@ -35,7 +35,7 @@ export default async function BudgetsPage() {
         title="Orçamento"
         description="Quanto você quer gastar no máximo por mês em cada categoria."
       />
-      <BudgetProjection data={data} currency={member.family.currency} canEdit={false} />
+      <BudgetCard data={data} currency={member.family.currency} canEdit={false} />
       <BudgetForm rows={rows} canEdit={canEdit} />
     </div>
   );

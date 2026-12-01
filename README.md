@@ -87,78 +87,71 @@ Se precisar recriar o projeto do zero (por exemplo em outra conta):
 
 ## Como o app funciona
 
-Cinco telas, pensadas para o celular:
+Telas pensadas para o celular. Menu principal: **Painel · Contas · Lançar · Orçamento · Mais**
+(o menu *Mais* guarda Caixa, Investimentos, Categorias, Família e Configurações).
 
-- **Painel (caixa de hoje)** — abre com **Em caixa hoje**: Banco e VA/VR lado a lado, fatura
-  do cartão em aberto e o saldo livre (banco − fatura); é a posição real e não zera na virada
-  do mês. Logo abaixo, **Cenário atual e projeção**: hoje × fim do mês (banco, VA/VR, fatura,
-  gastos variáveis previstos pelo orçamento e saldo livre) e a lista do que ainda vai cair ou
-  sair; conforme as datas passam e as contas são pagas, os itens saem da lista e entram no
-  caixa de hoje. O antigo "Saldo do mês" virou **Resultado do mês** (receitas − despesas).
-- **Painel** — o que já aconteceu no mês: saldo, receitas e despesas (números),
-  gráfico dos últimos 6 meses e para onde foi o dinheiro por categoria. Logo
-  abaixo, **Orçamento e projeção do mês**: quanto falta de cada orçamento e o
-  saldo previsto para o fim do mês.
-- **Lançar** — receitas e despesas variáveis (mercado, restaurante, farmácia…):
-  valor, toque na categoria da sua **lista personalizada**, pronto. Dá para
-  criar categorias na hora (botão "Nova").
-- **Contas** — controle do mês: despesas fixas (aluguel, escola, IPVA…) com
-  situação de cada uma (**paga**, **atrasada**, **vence hoje**, **a vencer**),
-  total *já pago* e *falta pagar*. Toque em **Pagar** e informe a data e o
-  valor pago (dá para editar ou desfazer). As contas podem ser **mensais** ou
-  **anuais** (ex: IPVA aparece só no mês combinado). Contas do mês passado sem
-  pagar aparecem em destaque. As receitas fixas (salário…) ficam na mesma tela.
-  - **Débito automático**: marque nas contas que caem sozinhas. Elas não ficam
-    como "a pagar", não geram aviso e contam como pagas no dia do vencimento
-    (dá para ajustar o valor se vier diferente).
-  - **VA/VR**: nas receitas fixas e nos lançamentos escolha se é *Dinheiro* ou
-    *VA/VR*; o Painel mostra o saldo total e, separado, o saldo de dinheiro e o
-    de vale.
-- **Caixa e conciliação** (menu *Mais*) — saldo esperado de *Dinheiro* e de *VA/VR*
-  (tudo que já aconteceu até hoje + ajustes) e previsão até o fim do mês. Em
-  **Conferir saldo** você informa o saldo real do banco/vale: o app mostra a
-  diferença e a registra como ajuste (na primeira vez vira o *saldo inicial*).
-  Também há **ajuste manual** (+/−, com motivo) e histórico com opção de desfazer.
-  Em cada ajuste, **Levar para o Painel** faz a diferença entrar no saldo do mês como
-  *ajuste de caixa* (receita se positiva, despesa se negativa); o saldo do Caixa não muda.
-  Fica na tabela `fin_family.cash_adjustments`, sem mexer em receitas/despesas.
-- **Investimentos / RDB** — aceita **RDB (caixinha)**, CDB, LCI e LCA a % do CDI. O
-  cadastro simples pede só o **saldo de hoje**: o rendimento é contado a partir de hoje com
-  o CDI de cada dia (a variação da Selic/CDI entra na conta) e aportes/resgates novos são
-  lançados daqui para frente. "Há quanto tempo está aplicado" só ajusta a estimativa de IR/IOF.
-- **Investimentos** (menu *Mais*) — fase 1: reserva e aplicações de renda fixa
-  pós-fixada (CDB, LCI, LCA a % do CDI). O valor é **estimado por marcação na
-  curva** (CDI diário do Banco Central × % contratado sobre os aportes; sempre
-  rotulado como estimativa). Mostra saldo bruto e líquido estimado (IR regressivo
-  e IOF; LCI/LCA isentas), rendimento, quanto rendeu contra o CDI, quantos meses
-  de despesas a reserva cobre e uma projeção de 3/6/12 meses. *Informar saldo
-  real* recalibra a estimativa com o saldo do banco. Indicadores (Selic, CDI,
-  IPCA 12m) vêm da API pública do Banco Central e ficam em cache em
-  `fin_family.market_rates`. Cálculo em `src/lib/investments.ts`.
-- **Cartão de crédito** — ao lançar uma despesa escolha **Pago com: Conta, Cartão ou
-  VA/VR** (o app lembra a última escolha). Compra no cartão conta como gasto no Painel
-  na hora, mas **não sai do saldo da conta** até você registrar o pagamento da fatura
-  (*Caixa → Pagar fatura*). Contas fixas também podem ser "Cartão de crédito" (caem na
-  fatura sozinhas). Em *Caixa* aparecem: saldo da conta, **fatura em aberto** (compras −
-  faturas pagas) e o **saldo livre** (conta − fatura). *Conferir fatura* compara com o total
-  devido no app do cartão; a primeira conferência vira o saldo inicial do cartão.
-- **Aviso de vencimento** — no topo do Painel aparecem as contas a pagar à mão
-  que já venceram ou vencem em até 3 dias.
-- **Orçamento** — limite mensal por categoria de despesa, com a projeção do mês.
-  O limite vale a partir do mês atual e se repete até ser alterado.
-- **Mais** — categorias (a lista personalizada), família (convites e
-  permissões) e configurações.
+### Painel
+Para o mês atual, de cima para baixo:
 
-**Contas do Painel:** realizado = lançamentos variáveis + receitas fixas já
-vencidas + despesas fixas **marcadas como pagas** (o painel também mostra o
-card "Contas do mês" com o que falta pagar).
-Projeção = fixos do mês inteiro (pago ou previsto) + variáveis já lançados + o que ainda resta de
-cada orçamento (assume que cada categoria com orçamento será usada até o
-limite; categorias sem orçamento entram só com o que já foi gasto).
+1. **Avisos de vencimento** — contas a pagar à mão que já venceram ou vencem em até 3 dias.
+2. **Em caixa hoje** — Banco e VA/VR lado a lado, fatura do cartão em aberto e **saldo livre**
+   (banco − fatura). É a posição real e não zera na virada do mês.
+3. **Cenário atual e projeção** — hoje × fim do mês (banco, VA/VR, fatura, gastos variáveis
+   previstos pelo orçamento e saldo livre) e a lista do que ainda vai cair ou sair. Conforme as
+   datas passam e as contas são pagas, cada item sai da lista e entra no caixa de hoje.
+4. **Resultado do mês** — receitas − despesas realizadas (inclui o que foi no cartão), com o
+   ajuste de caixa levado da conciliação, se houver.
+5. Gráfico dos últimos 6 meses, para onde foi o dinheiro por categoria e o **orçamento do mês**.
 
-**Família conjunta:** um login por pessoa, todos veem os mesmos dados. Papéis
-(proprietário, administrador, membro, visualizador) com permissões ajustáveis
-por pessoa. Datas e "hoje" usam o fuso de Brasília.
+Em meses passados/futuros o Painel mostra só o resultado, o gráfico e o orçamento (e, nos meses
+futuros, a projeção do resultado).
+
+### Lançar
+Receitas e despesas variáveis: valor, **Pago com** (Conta, Cartão ou VA/VR — o app lembra a
+última escolha), categoria da sua lista personalizada, data e quem gastou.
+Compra no cartão conta como gasto na hora, mas só sai da conta quando a fatura é paga.
+
+### Contas
+Controle do mês das despesas fixas (aluguel, escola, IPVA…): **paga, atrasada, vence hoje, a
+vencer**, total já pago e falta pagar. Toque em **Pagar** para informar data e valor (dá para
+editar ou desfazer). Cada conta pode ser **mensal** ou **anual** e ter a forma de pagamento
+**eu pago** (avisa o vencimento), **débito automático** ou **cartão de crédito** (cai na fatura
+sozinha). As receitas fixas (salário, VA/VR…) ficam na mesma tela.
+
+### Caixa e conciliação (menu *Mais*)
+Saldo esperado da **conta** e do **VA/VR**, **fatura do cartão** e **saldo livre**.
+*Conferir saldo* e *Conferir fatura* comparam com o valor real: a diferença vira ajuste (na
+primeira vez, o saldo inicial). Também há *Pagar fatura* (sai da conta, abate a fatura sem
+virar nova despesa), ajuste manual e histórico com desfazer. *Levar para o Painel* faz a
+diferença entrar no resultado do mês como ajuste de caixa; o saldo do Caixa não muda.
+Tabelas: `cash_adjustments`, `card_payments`.
+
+### Orçamento
+Limite mensal por categoria de despesa; vale a partir do mês atual e se repete até ser alterado.
+
+### Investimentos (menu *Mais*)
+Reserva e aplicações de renda fixa pós-fixada: **RDB (caixinha)**, CDB, LCI e LCA a % do CDI.
+O cadastro simples pede só o **saldo de hoje**: o rendimento é contado a partir de hoje com o
+CDI de cada dia (a variação da Selic/CDI entra na conta). O valor é **estimado por marcação na
+curva** (sempre rotulado assim); *Informar saldo real* recalibra com o saldo do banco. Mostra
+saldo bruto e líquido estimado (IR regressivo e IOF; LCI/LCA isentas), rendimento, % do CDI,
+cobertura da reserva em meses de despesa e projeção de 3/6/12 meses. Selic, CDI e IPCA vêm da
+API pública do Banco Central (cache em `market_rates`). Cálculo em `src/lib/investments.ts`.
+
+### Mais
+Categorias (a lista personalizada), família (convites e permissões) e configurações.
+
+### Regras de cálculo
+- **Resultado do mês** = receitas realizadas − despesas realizadas (variáveis, fixas pagas ou
+  automáticas, inclusive no cartão).
+- **Saldo da conta** = receitas na conta − despesas na conta − faturas pagas + ajustes.
+  Compras no cartão não saem da conta; vão para a **fatura em aberto**.
+- **Projeção de caixa** = hoje + receitas fixas que ainda caem − contas que ainda saem
+  (a pagar e débito automático) − fatura (aberta + contas no cartão) − orçamento ainda a gastar.
+- Datas e "hoje" usam o fuso de Brasília.
+
+**Família conjunta:** um login por pessoa, todos veem os mesmos dados. Papéis (proprietário,
+administrador, membro, visualizador) com permissões ajustáveis por pessoa.
 
 ## Instalar no iPhone
 

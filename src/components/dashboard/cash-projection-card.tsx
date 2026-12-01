@@ -1,4 +1,4 @@
-import { formatCurrency, formatDayMonth } from "@/lib/format";
+import { formatBalance, formatCurrency, formatDayMonth } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import type { CashSnapshot } from "@/lib/data/dashboard";
 import type { UpcomingMove } from "@/lib/data/cash";
@@ -24,7 +24,7 @@ export function CashProjectionCard({
   position: CashSnapshot;
   currency: string;
 }) {
-  const money = (v: number) => `${v < 0 ? "−" : ""}${formatCurrency(Math.abs(v), currency)}`;
+  const money = (v: number) => formatBalance(v, currency);
   const p = position.projection;
 
   const rows: Array<{ label: string; now: string; end: string; strong?: boolean }> = [

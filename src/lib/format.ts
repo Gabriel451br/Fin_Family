@@ -115,3 +115,19 @@ export function formatPercent(value: number, digits = 2) {
     maximumFractionDigits: digits,
   }).format(Number.isFinite(value) ? value : 0)}%`;
 }
+
+/** Valor em reais com o sinal só quando negativo: −R$ 81,30. */
+export function formatBalance(value: number, currency = "BRL") {
+  return `${value < 0 ? "−" : ""}${formatCurrency(Math.abs(value), currency)}`;
+}
+
+/** Variação com sinal sempre: +R$ 110,00 / −R$ 45,20 (zero sem sinal). */
+export function formatDelta(value: number, currency = "BRL") {
+  const text = formatCurrency(Math.abs(value), currency);
+  return value < 0 ? `−${text}` : value > 0 ? `+${text}` : text;
+}
+
+/** Dias corridos entre duas datas AAAA-MM-DD (b − a). */
+export function daysBetween(a: string, b: string) {
+  return Math.round((utcDate(b).getTime() - utcDate(a).getTime()) / 86_400_000);
+}

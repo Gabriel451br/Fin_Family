@@ -4,6 +4,7 @@ import { useState, useSyncExternalStore } from "react";
 import { Check, Plus } from "lucide-react";
 import { Input, Label, Select, FieldError } from "@/components/ui/field";
 import { MoneyInput } from "@/components/ui/money-input";
+import { SegmentedControl, type SegmentOption } from "@/components/ui/segmented-control";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { cn } from "@/lib/cn";
 import { todayISO } from "@/lib/format";
@@ -28,6 +29,14 @@ export interface EntryTransaction {
   member_id: string | null;
   wallet: PayMethod;
 }
+
+const TYPE_OPTIONS: SegmentOption<FlowType>[] = [
+  { value: "expense", label: "Despesa", dot: "bg-[#eb6834]" },
+  { value: "income", label: "Receita", dot: "bg-[#2a78d6]" },
+];
+// receita não pode ser no cartão de crédito
+const EXPENSE_METHODS: PayMethod[] = ["cash", "credit", "benefit"];
+const INCOME_METHODS: PayMethod[] = ["cash", "benefit"];
 
 /* Lembra a última forma de pagamento usada neste aparelho (menos toques ao lançar). */
 const PAY_KEY = "finfamily:pay-method";
@@ -126,33 +135,16 @@ export function EntryForm({
       <input type="hidden" name="category_id" value={categoryId} />
       <input type="hidden" name="wallet" value={wallet} />
 
-      <div className="grid grid-cols-2 gap-2" role="group" aria-label="Tipo de lançamento">
-        {(
-          [
-            ["expense", "Despesa", "bg-[#eb6834]"],
-            ["income", "Receita", "bg-[#2a78d6]"],
-          ] as const
-        ).map(([value, label, dot]) => (
-          <button
-            key={value}
-            type="button"
-            onClick={() => {
-              setType(value);
-              setCategoryId("");
-            }}
-            aria-pressed={type === value}
-            className={cn(
-              "flex items-center justify-center gap-2 rounded-xl border-2 py-2.5 text-sm font-semibold transition-colors",
-              type === value
-                ? "border-slate-900 bg-white text-slate-900"
-                : "border-slate-200 bg-slate-50 text-slate-500 hover:bg-white",
-            )}
-          >
-            <span className={cn("h-2.5 w-2.5 rounded-full", dot)} />
-            {label}
-          </button>
-        ))}
-      </div>
+      <SegmentedControl
+        label="Tipo de lançamento"
+        size="lg"
+        value={type}
+        options={TYPE_OPTIONS}
+        onChange={(value) => {
+          setType(value);
+          setCategoryId("");
+        }}
+      />
 
       <div>
         <Label htmlFor="amount">Valor</Label>
@@ -167,34 +159,18 @@ export function EntryForm({
 
       <div>
         <Label>{type === "expense" ? "Pago com" : "Recebido como"}</Label>
-        <div
-          className={cn("grid gap-2", type === "expense" ? "grid-cols-3" : "grid-cols-2")}
-          role="group"
-          aria-label="Forma de pagamento"
-        >
-          {(type === "expense"
-            ? (["cash", "credit", "benefit"] as const)
-            : (["cash", "benefit"] as const)
-          ).map((value) => (
-            <button
-              key={value}
-              type="button"
-              onClick={() => {
-                setPicked(value);
-                if (!transaction) writePay(value);
-              }}
-              aria-pressed={wallet === value}
-              className={cn(
-                "rounded-lg border py-2 text-sm font-medium transition-colors",
-                wallet === value
-                  ? "border-slate-900 bg-slate-900 text-white"
-                  : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50",
-              )}
-            >
-              {PAY_METHOD_LABELS[value]}
-            </button>
-          ))}
-        </div>
+        <SegmentedControl
+          label="Forma de pagamento"
+          value={wallet}
+          options={(type === "expense" ? EXPENSE_METHODS : INCOME_METHODS).map((value) => ({
+            value,
+            label: PAY_METHOD_LABELS[value],
+          }))}
+          onChange={(value) => {
+            setPicked(value);
+            if (!transaction) writePay(value);
+          }}
+        />
         {type === "expense" && wallet === "credit" && (
           <p className="mt-1 text-xs text-slate-500">
             Conta como gasto agora, mas só sai da conta quando você pagar a fatura.

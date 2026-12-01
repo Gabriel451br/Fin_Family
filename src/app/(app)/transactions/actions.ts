@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { refreshApp } from "@/lib/revalidate";
 import { requireCurrentMember } from "@/lib/auth";
 import {
   canEditTransaction,
@@ -9,6 +9,7 @@ import {
 } from "@/lib/permissions";
 import { actionError, type ActionResult } from "@/lib/action-result";
 import { parseMoney } from "@/lib/format";
+import { readDate } from "@/lib/validation";
 import { listCategories } from "@/lib/data/categories";
 import { getMemberById } from "@/lib/data/members";
 import {
@@ -19,12 +20,6 @@ import {
   type TransactionInput,
 } from "@/lib/data/transactions";
 import type { FlowType, PayMethod } from "@/lib/finance";
-
-function refresh() {
-  revalidatePath("/transactions");
-  revalidatePath("/dashboard");
-  revalidatePath("/budgets");
-}
 
 export async function saveTransactionAction(
   id: string | null,
@@ -46,8 +41,7 @@ export async function saveTransactionAction(
       throw new Error("Receita não pode ser no cartão de crédito.");
     }
 
-    const date = String(formData.get("date") ?? "");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Informe a data.");
+    const date = readDate(formData.get("date"));
 
     const categoryId = String(formData.get("category_id") ?? "") || null;
     let categoryName: string | null = null;
@@ -91,7 +85,7 @@ export async function saveTransactionAction(
   } catch (err) {
     return actionError(err);
   }
-  refresh();
+  refreshApp();
   return { ok: true };
 }
 
@@ -105,6 +99,6 @@ export async function deleteTransactionAction(id: string): Promise<ActionResult>
   } catch (err) {
     return actionError(err);
   }
-  refresh();
+  refreshApp();
   return { ok: true };
 }

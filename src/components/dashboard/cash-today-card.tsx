@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { CreditCard } from "lucide-react";
-import { formatCurrency } from "@/lib/format";
+import { formatBalance, formatCurrency } from "@/lib/format";
 import type { CashSnapshot } from "@/lib/data/dashboard";
 
 /**
@@ -14,7 +14,7 @@ export function CashTodayCard({
   position: CashSnapshot;
   currency: string;
 }) {
-  const money = (v: number) => `${v < 0 ? "−" : ""}${formatCurrency(Math.abs(v), currency)}`;
+  const money = (v: number) => formatBalance(v, currency);
   const tiles = [
     { label: "Banco (conta)", value: position.bank },
     { label: "VA/VR", value: position.benefit },

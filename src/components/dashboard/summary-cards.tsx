@@ -1,5 +1,5 @@
 import { AlertTriangle, TrendingDown, TrendingUp } from "lucide-react";
-import { formatCurrency } from "@/lib/format";
+import { formatBalance, formatCurrency, formatDelta } from "@/lib/format";
 
 export function SummaryCards({
   income,
@@ -9,6 +9,7 @@ export function SummaryCards({
   isCurrent,
   isFuture,
   cashAdjustment = 0,
+  cardSpent = 0,
 }: {
   income: number;
   expense: number;
@@ -17,6 +18,8 @@ export function SummaryCards({
   isCurrent: boolean;
   isFuture: boolean;
   cashAdjustment?: number;
+  /** gasto no cartão de crédito no mês (já está nas despesas; vai para a fatura) */
+  cardSpent?: number;
 }) {
   const caption = isFuture
     ? "Ainda não aconteceu — veja a projeção abaixo"
@@ -32,8 +35,7 @@ export function SummaryCards({
           Resultado do mês
         </p>
         <p className="mt-1 text-4xl font-semibold tabular-nums text-slate-900">
-          {negative ? "−" : ""}
-          {formatCurrency(Math.abs(balance), currency)}
+          {formatBalance(balance, currency)}
         </p>
         <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
           {negative && !isFuture ? (
@@ -48,10 +50,15 @@ export function SummaryCards({
           <p className="mt-1 text-xs text-slate-500">
             Inclui ajuste de caixa de{" "}
             <span className="font-medium text-slate-700">
-              {cashAdjustment < 0 ? "−" : "+"}
-              {formatCurrency(Math.abs(cashAdjustment), currency)}
+              {formatDelta(cashAdjustment, currency)}
             </span>{" "}
             (conciliação)
+          </p>
+        )}
+        {cardSpent > 0 && (
+          <p className="mt-1 text-xs text-slate-500">
+            Dessas despesas, <span className="font-medium text-slate-700">{formatCurrency(cardSpent, currency)}</span>{" "}
+            foram no cartão (só saem da conta quando você paga a fatura).
           </p>
         )}
       </div>

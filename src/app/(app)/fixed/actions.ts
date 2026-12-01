@@ -1,10 +1,11 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { refreshApp } from "@/lib/revalidate";
 import { requireCurrentMember } from "@/lib/auth";
 import { requirePermission } from "@/lib/permissions";
 import { actionError, type ActionResult } from "@/lib/action-result";
 import { parseMoney } from "@/lib/format";
+import { MONTH_RE, readDate } from "@/lib/validation";
 import {
   createFixedItem,
   removeFixedItem,
@@ -12,12 +13,6 @@ import {
 } from "@/lib/data/fixed";
 import { markPaid, undoPaid } from "@/lib/data/payments";
 import type { FixedFrequency, FlowType, Wallet } from "@/lib/finance";
-
-function refresh() {
-  revalidatePath("/fixed");
-  revalidatePath("/dashboard");
-  revalidatePath("/budgets");
-}
 
 export async function saveFixedAction(
   id: string | null,
@@ -86,7 +81,7 @@ export async function saveFixedAction(
   } catch (err) {
     return actionError(err);
   }
-  refresh();
+  refreshApp();
   return { ok: true };
 }
 
@@ -98,12 +93,9 @@ export async function removeFixedAction(id: string): Promise<ActionResult> {
   } catch (err) {
     return actionError(err);
   }
-  refresh();
+  refreshApp();
   return { ok: true };
 }
-
-const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])-01$/;
-const DATE_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 
 /** Marca a conta do mês como paga (ou corrige a data/valor de um pagamento). */
 export async function markPaidAction(
@@ -116,8 +108,7 @@ export async function markPaidAction(
     requirePermission(member, "add_transactions");
     if (!MONTH_RE.test(month)) throw new Error("Mês inválido.");
 
-    const paidDate = String(formData.get("paid_date") ?? "");
-    if (!DATE_RE.test(paidDate)) throw new Error("Informe a data do pagamento.");
+    const paidDate = readDate(formData.get("paid_date"), "a data do pagamento");
 
     const amount = parseMoney(String(formData.get("amount") ?? ""));
     if (!Number.isFinite(amount) || amount < 0) throw new Error("Informe o valor pago.");
@@ -133,7 +124,7 @@ export async function markPaidAction(
   } catch (err) {
     return actionError(err);
   }
-  refresh();
+  refreshApp();
   return { ok: true };
 }
 
@@ -149,6 +140,6 @@ export async function undoPaidAction(
   } catch (err) {
     return actionError(err);
   }
-  refresh();
+  refreshApp();
   return { ok: true };
 }

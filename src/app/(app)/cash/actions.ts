@@ -1,10 +1,11 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { refreshApp } from "@/lib/revalidate";
 import { requireCurrentMember } from "@/lib/auth";
 import { requirePermission } from "@/lib/permissions";
 import { actionError, type ActionResult } from "@/lib/action-result";
 import { parseMoney } from "@/lib/format";
+import { readDate, readNote } from "@/lib/validation";
 import {
   addCardPayment,
   addManualAdjustment,
@@ -15,21 +16,11 @@ import {
 } from "@/lib/data/cash";
 import type { PayMethod } from "@/lib/finance";
 
-function refresh() {
-  revalidatePath("/cash");
-  revalidatePath("/dashboard");
-}
-
 function readWallet(value: FormDataEntryValue | null): PayMethod {
   if (value !== "cash" && value !== "benefit" && value !== "credit") {
     throw new Error("Carteira inválida.");
   }
   return value;
-}
-
-function readNote(value: FormDataEntryValue | null) {
-  const note = String(value ?? "").trim().slice(0, 120);
-  return note || null;
 }
 
 /** Confere o saldo real com o do app e registra a diferença (ou o saldo inicial). */
@@ -51,7 +42,7 @@ export async function reconcileAction(formData: FormData): Promise<ActionResult>
   } catch (err) {
     return actionError(err);
   }
-  refresh();
+  refreshApp();
   return { ok: true };
 }
 
@@ -82,7 +73,7 @@ export async function manualAdjustAction(formData: FormData): Promise<ActionResu
   } catch (err) {
     return actionError(err);
   }
-  refresh();
+  refreshApp();
   return { ok: true };
 }
 
@@ -94,7 +85,7 @@ export async function removeAdjustmentAction(id: string): Promise<ActionResult> 
   } catch (err) {
     return actionError(err);
   }
-  refresh();
+  refreshApp();
   return { ok: true };
 }
 
@@ -110,11 +101,9 @@ export async function setAdjustmentInDashboardAction(
   } catch (err) {
     return actionError(err);
   }
-  refresh();
+  refreshApp();
   return { ok: true };
 }
-
-const DATE_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 
 /** Pagamento da fatura do cartão: sai da conta e reduz o que se deve no cartão. */
 export async function payCardAction(formData: FormData): Promise<ActionResult> {
@@ -123,8 +112,7 @@ export async function payCardAction(formData: FormData): Promise<ActionResult> {
     requirePermission(member, "manage_accounts");
     const amount = parseMoney(String(formData.get("amount") ?? ""));
     if (!Number.isFinite(amount) || amount <= 0) throw new Error("Informe o valor pago da fatura.");
-    const date = String(formData.get("date") ?? "");
-    if (!DATE_RE.test(date)) throw new Error("Informe a data do pagamento.");
+    const date = readDate(formData.get("date"), "a data do pagamento");
     await addCardPayment({
       familyId: member.family_id,
       date,
@@ -135,7 +123,7 @@ export async function payCardAction(formData: FormData): Promise<ActionResult> {
   } catch (err) {
     return actionError(err);
   }
-  refresh();
+  refreshApp();
   return { ok: true };
 }
 
@@ -147,6 +135,6 @@ export async function removeCardPaymentAction(id: string): Promise<ActionResult>
   } catch (err) {
     return actionError(err);
   }
-  refresh();
+  refreshApp();
   return { ok: true };
 }

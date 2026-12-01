@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { refreshApp } from "@/lib/revalidate";
 import { requireCurrentMember } from "@/lib/auth";
 import { requirePermission } from "@/lib/permissions";
 import { actionError, type ActionResult } from "@/lib/action-result";
@@ -14,13 +14,6 @@ import { CATEGORY_COLORS } from "@/lib/constants";
 import type { Category } from "@/lib/types";
 
 type Kind = "expense" | "income";
-
-function refresh() {
-  revalidatePath("/categories");
-  revalidatePath("/transactions");
-  revalidatePath("/budgets");
-  revalidatePath("/dashboard");
-}
 
 export async function createCategoryAction(
   kind: Kind,
@@ -43,7 +36,7 @@ export async function createCategoryAction(
       icon: "tag",
       createdBy: user.id,
     });
-    refresh();
+    refreshApp();
     return {
       ok: true,
       category: { id: created.id, name: created.name, color: created.color, kind: created.kind },
@@ -76,7 +69,7 @@ export async function renameCategoryAction(
   } catch (err) {
     return actionError(err);
   }
-  refresh();
+  refreshApp();
   return { ok: true };
 }
 
@@ -91,6 +84,6 @@ export async function archiveCategoryAction(
   } catch (err) {
     return actionError(err);
   }
-  refresh();
+  refreshApp();
   return { ok: true };
 }

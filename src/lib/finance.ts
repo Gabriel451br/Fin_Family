@@ -1,4 +1,4 @@
-import { daysInMonth, monthStartOf } from "@/lib/format";
+import { daysBetween, daysInMonth, monthStartOf } from "@/lib/format";
 
 export type FlowType = "income" | "expense";
 export type FixedFrequency = "monthly" | "yearly";
@@ -163,11 +163,6 @@ export type BillStatus =
   | "auto_done"
   | "auto_scheduled";
 
-/** Contas que não exigem ação do usuário (débito automático). */
-export function isAutoStatus(status: BillStatus) {
-  return status === "auto_done" || status === "auto_scheduled";
-}
-
 /** Uma despesa fixa que vence em determinado mês, com a situação do pagamento. */
 export interface Bill {
   item: FixedItem;
@@ -265,12 +260,6 @@ export interface DueAlert {
   dueDate: string;
   /** negativo = dias de atraso; 0 = hoje */
   daysLeft: number;
-}
-
-/** Dias entre duas datas AAAA-MM-DD (b - a). */
-export function daysBetween(a: string, b: string) {
-  const ms = (iso: string) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10));
-  return Math.round((ms(b) - ms(a)) / 86_400_000);
 }
 
 export const DUE_SOON_DAYS = 3;

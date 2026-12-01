@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { refreshApp } from "@/lib/revalidate";
 import { requireCurrentMember } from "@/lib/auth";
 import { requirePermission, PermissionError } from "@/lib/permissions";
 import { createInvite, revokeInvite } from "@/lib/data/invites";
@@ -36,7 +36,7 @@ export async function inviteMemberAction(
       role,
       createdBy: user.id,
     });
-    revalidatePath("/family");
+    refreshApp();
     return { success: invite.token };
   } catch (err) {
     return { error: errorMessage(err) };
@@ -47,7 +47,7 @@ export async function revokeInviteAction(inviteId: string) {
   const { member } = await requireCurrentMember();
   requirePermission(member, "manage_members");
   await revokeInvite(member.family_id, inviteId);
-  revalidatePath("/family");
+  refreshApp();
 }
 
 export async function updateMemberRoleAction(memberId: string, role: MemberRole) {
@@ -55,7 +55,7 @@ export async function updateMemberRoleAction(memberId: string, role: MemberRole)
   requirePermission(member, "manage_members");
   if (role === "owner") throw new PermissionError("Não é possível promover a proprietário.");
   await resetMemberPermissionsToRoleDefault(member.family_id, memberId, role);
-  revalidatePath("/family");
+  refreshApp();
 }
 
 export async function updateMemberPermissionAction(
@@ -71,7 +71,7 @@ export async function updateMemberPermissionAction(
 
   const nextPermissions: Permissions = { ...target.permissions, [key]: value };
   await updateMemberRoleAndPermissions(member.family_id, memberId, target.role, nextPermissions);
-  revalidatePath("/family");
+  refreshApp();
 }
 
 export async function removeMemberAction(memberId: string) {
@@ -84,7 +84,7 @@ export async function removeMemberAction(memberId: string) {
     if (owners <= 1) throw new Error("A família precisa ter ao menos um proprietário.");
   }
   await removeMember(member.family_id, memberId);
-  revalidatePath("/family");
+  refreshApp();
 }
 
 function errorMessage(err: unknown) {

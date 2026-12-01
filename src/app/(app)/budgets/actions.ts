@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { refreshApp } from "@/lib/revalidate";
 import { requireCurrentMember } from "@/lib/auth";
 import { requirePermission } from "@/lib/permissions";
 import { actionError, type ActionResult } from "@/lib/action-result";
@@ -29,7 +29,6 @@ export async function saveBudgetAction(formData: FormData): Promise<ActionResult
   } catch (err) {
     return actionError(err);
   }
-  revalidatePath("/budgets");
-  revalidatePath("/dashboard");
+  refreshApp();
   return { ok: true };
 }
