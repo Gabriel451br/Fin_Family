@@ -2,11 +2,12 @@ import { requireCurrentMember } from "@/lib/auth";
 import { hasPermission } from "@/lib/permissions";
 import { getCashPosition } from "@/lib/data/cash";
 import { PageHeader } from "@/components/page-header";
+import { withTimeout } from "@/lib/timeout";
 import { CashClient } from "./cash-client";
 
 export default async function CashPage() {
   const { member } = await requireCurrentMember();
-  const position = await getCashPosition(member.family_id);
+  const position = await withTimeout(getCashPosition(member.family_id), 25_000, "caixa");
 
   return (
     <div className="mx-auto max-w-xl space-y-6">

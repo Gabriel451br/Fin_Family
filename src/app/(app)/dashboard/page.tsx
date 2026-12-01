@@ -3,6 +3,7 @@ import { hasPermission } from "@/lib/permissions";
 import { getDashboardData } from "@/lib/data/dashboard";
 import { parseMonthParam } from "@/lib/format";
 import { PageHeader } from "@/components/page-header";
+import { withTimeout } from "@/lib/timeout";
 import { DashboardView } from "@/components/dashboard/dashboard-view";
 
 export default async function DashboardPage({
@@ -12,7 +13,12 @@ export default async function DashboardPage({
 }) {
   const { member } = await requireCurrentMember();
   const { m } = await searchParams;
-  const data = await getDashboardData(member.family_id, parseMonthParam(m));
+  // se algo travar, mostra a tela de erro em segundos (e não depois de 300 s)
+  const data = await withTimeout(
+    getDashboardData(member.family_id, parseMonthParam(m)),
+    25_000,
+    "painel",
+  );
 
   return (
     <div className="mx-auto max-w-xl">

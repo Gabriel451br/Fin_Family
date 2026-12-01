@@ -9,6 +9,8 @@ import {
   type Trade,
 } from "@/lib/equities";
 import { IBOV, getQuotes } from "@/lib/data/quotes";
+import { timed } from "@/lib/timeout";
+import type { MarketQuote } from "@/lib/data/quotes";
 
 interface TradeRow {
   id: string;
@@ -58,10 +60,13 @@ export interface EquitiesOverview {
 }
 
 export async function getEquitiesOverview(familyId: string): Promise<EquitiesOverview> {
-  const trades = await listTrades(familyId);
+  const trades = await timed("renda variável: operações", 15_000, () => listTrades(familyId));
   const { open, realizedTotal } = buildPositions(trades);
 
-  const quotes = await getQuotes([...open.map((p) => p.ticker), IBOV]);
+  // sem cotação a tela ainda abre (os ativos aparecem "sem cotação")
+  const quotes = await timed("renda variável: cotações", 12_000, () =>
+    getQuotes([...open.map((p) => p.ticker), IBOV]),
+  ).catch(() => new Map<string, MarketQuote>());
 
   const positions: EquityPositionView[] = open.map((p) => {
     const q = quotes.get(p.ticker);

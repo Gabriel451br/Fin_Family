@@ -1,5 +1,6 @@
 import { after } from "next/server";
 import { sql } from "@/lib/db/client";
+import { timed } from "@/lib/timeout";
 import { addMonthsISO, currentMonthStartISO, todayISO } from "@/lib/format";
 import {
   accumulate,
@@ -235,7 +236,8 @@ export interface InvestmentsOverview {
 export async function getInvestmentsOverview(familyId: string): Promise<InvestmentsOverview> {
   const today = todayISO();
 
-  const [rows, moveRows, checkRows] = await Promise.all([
+  const [rows, moveRows, checkRows] = await timed("investimentos: aplicações", 15_000, () =>
+    Promise.all([
     sql<InvestmentRow[]>`
       select id, name, institution, kind, rate, liquidity, start_date, maturity_date,
              is_emergency, tax_exempt
@@ -257,22 +259,26 @@ export async function getInvestmentsOverview(familyId: string): Promise<Investme
       where family_id = ${familyId}
       order by investment_id, check_date desc
     `,
-  ]);
+  ]),
+  );
 
   // CDI desde o primeiro aporte (inclusive aportes lançados com data anterior ao cadastro)
   const earliestStart = rows.reduce((min, r) => (r.start_date < min ? r.start_date : min), today);
   const earliest = moveRows.reduce((min, m) => (m.move_date < min ? m.move_date : min), earliestStart);
   // pede o CDI desde um dia antes do primeiro aporte
   const syncFrom = earliest < today ? earliest : addMonthsISO(currentMonthStartISO(), -1);
-  const sync = await ensureMarketRates(syncFrom);
+  const sync = await timed("investimentos: indicadores BCB", 10_000, () =>
+    ensureMarketRates(syncFrom),
+  ).catch(() => ({ ok: false }));
   const [cdi, indicators, dash] = await Promise.all([
-    getCdiSeries(syncFrom),
-    getIndicators(),
+    timed("investimentos: série do CDI", 12_000, () => getCdiSeries(syncFrom)),
+    timed("investimentos: indicadores", 12_000, () => getIndicators()).catch(
+      (): Indicators => ({ selic: null, cdiAnnual: null, cdiDate: null, ipca12m: null }),
+    ),
     // só serve para a cobertura da reserva; se falhar, a tela segue sem essa parte
-    getDashboardData(familyId, currentMonthStartISO()).catch((err) => {
-      console.error("Falha ao calcular a despesa média para a reserva:", err);
-      return null;
-    }),
+    timed("investimentos: despesa média (painel)", 6_000, () =>
+      getDashboardData(familyId, currentMonthStartISO()),
+    ).catch(() => null),
   ]);
 
   const lastCdiDaily = cdi.length ? cdi[cdi.length - 1].rate : null;

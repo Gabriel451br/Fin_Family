@@ -15,6 +15,12 @@ function createSqlClient() {
     prepare: false,
     ssl: "require",
     max: 10,
+    // Na Vercel a função "congela" entre acessos e conexões paradas podem morrer sem avisar;
+    // a próxima consulta nelas ficaria esperando para sempre. Por isso fechamos conexões
+    // ociosas cedo, reciclamos as antigas e não esperamos mais de 10 s para conectar.
+    idle_timeout: 20,
+    max_lifetime: 60 * 10,
+    connect_timeout: 10,
     types: {
       // devolve date/timestamp/timestamptz como string ISO em vez de objeto Date,
       // evitando conversões de fuso horário implícitas em todo o código.

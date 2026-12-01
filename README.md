@@ -154,6 +154,15 @@ cotações ficam em cache (`market_quotes`): 10 min durante o pregão e 6 h fora
 em segundo plano; o botão *Atualizar cotações* força a busca. Podem ter atraso e não são oficiais.
 Tabelas: `equity_trades`, `market_quotes`. Cálculo em `src/lib/equities.ts`.
 
+### Robustez (servidor sem estado)
+Na Vercel a função "congela" entre acessos e conexões paradas com o banco podem morrer sem
+aviso, deixando a página esperando até o limite de 300 s. Por isso o cliente do banco descarta
+conexões ociosas (`idle_timeout`), cada etapa de Investimentos tem limite de tempo
+(`src/lib/timeout.ts`) e cai para um valor padrão quando não é essencial, Painel, Caixa e
+Investimentos têm tempo máximo de 25 s, e `src/app/(app)/error.tsx` mostra uma mensagem em
+português com o código do erro. Etapas lentas ou que falham aparecem nos logs da Vercel
+como `[lento]` / `[falha]`.
+
 ### Mais
 Categorias (a lista personalizada), família (convites e permissões) e configurações.
 
