@@ -7,6 +7,7 @@ import { listCategories } from "@/lib/data/categories";
 import { listMembers } from "@/lib/data/members";
 import { monthParam, parseMonthParam, formatCurrency } from "@/lib/format";
 import { PageHeader } from "@/components/page-header";
+import { BankInboxNotice } from "@/components/bank-inbox-notice";
 import { MonthNav } from "@/components/month-nav";
 import { Card } from "@/components/ui/card";
 import { EntryForm } from "./entry-form";
@@ -17,7 +18,7 @@ export default async function TransactionsPage({
 }: {
   searchParams: Promise<{ m?: string; c?: string }>;
 }) {
-  const { member } = await requireCurrentMember();
+  const { user, member } = await requireCurrentMember();
   const { m, c: categoryFilter } = await searchParams;
   const month = parseMonthParam(m);
 
@@ -62,6 +63,8 @@ export default async function TransactionsPage({
         title="Lançar"
         description="Receitas e despesas do dia a dia (as contas fixas ficam em “Contas”)."
       />
+
+      {canAdd && !filterName && <BankInboxNotice familyId={member.family_id} userId={user.id} />}
 
       {filterName ? (
         <Link

@@ -23,12 +23,17 @@ export function ConnectionsClient({
   connections,
   app,
   investments,
+  toReview,
+  canReview,
   currency,
   canManage,
 }: {
   configured: boolean;
   connections: BankConnection[];
   app: { bank: number; card: number } | null;
+  /** lançamentos do banco esperando revisão */
+  toReview: number;
+  canReview: boolean;
   investments: { id: string; name: string }[];
   currency: string;
   canManage: boolean;
@@ -45,6 +50,27 @@ export function ConnectionsClient({
 
   return (
     <div className="space-y-6">
+      {connections.length > 0 && canReview && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5">
+          <h2 className="text-sm font-semibold text-slate-900">Extrato e fatura</h2>
+          <p className="mt-1 text-sm text-slate-600">
+            {toReview === 0
+              ? "Tudo revisado. O app busca novidades sozinho quando você o abre."
+              : `${toReview} ${toReview === 1 ? "lançamento espera" : "lançamentos esperam"} sua confirmação.`}
+          </p>
+          <Link
+            href="/connections/review"
+            className={
+              toReview > 0
+                ? "mt-3 flex w-full items-center justify-center rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700"
+                : "mt-2 inline-block text-xs font-medium text-blue-700 hover:underline"
+            }
+          >
+            {toReview > 0 ? "Revisar agora" : "Abrir revisão →"}
+          </Link>
+        </section>
+      )}
+
       {rows.length > 0 && (
         <section className="rounded-2xl border border-slate-200 bg-white p-5">
           <h2 className="text-sm font-semibold text-slate-900">O app bate com o banco?</h2>
@@ -69,9 +95,13 @@ export function ConnectionsClient({
               );
             })}
           </ul>
-          <Link href="/cash" className="text-xs font-medium text-blue-700 hover:underline">
-            Conferir e ajustar no Caixa →
-          </Link>
+          {toReview > 0 ? (
+            <p className="text-xs text-slate-600">Revise o extrato antes: ele costuma explicar a diferença.</p>
+          ) : (
+            <Link href="/cash" className="text-xs font-medium text-blue-700 hover:underline">
+              Conferir e ajustar no Caixa →
+            </Link>
+          )}
         </section>
       )}
 
@@ -89,7 +119,7 @@ export function ConnectionsClient({
       {!configured ? <SetupSteps /> : canManage && <AddForm first={connections.length === 0} />}
 
       <p className="px-1 text-xs text-slate-500">
-        A conexão só lê saldos: o app não faz Pix, pagamento nem investimento. Os dados podem ter até
+        A conexão só lê os dados: o app não faz Pix, pagamento nem investimento. Os dados podem ter até
         1 dia de atraso, então compare antes de ajustar.
       </p>
     </div>
@@ -119,7 +149,8 @@ function AddForm({ first }: { first: boolean }) {
           placeholder="00000000-0000-0000-0000-000000000000"
         />
         <p className="mt-1 text-xs text-slate-500">
-          Está no Meu Pluggy, em &quot;Connections in the API&quot;, ao lado do nome do banco.
+          Está no Pluggy Passport, em &quot;Connections in the API&quot;, abaixo do nome do banco. O extrato
+          entra a partir da sua última conferência no Caixa.
         </p>
       </div>
       <FieldError>{error}</FieldError>
@@ -133,18 +164,18 @@ function AddForm({ first }: { first: boolean }) {
 function SetupSteps() {
   const steps = [
     {
-      title: "Conecte o banco no Meu Pluggy",
-      text: "Crie a conta em meu.pluggy.ai com o seu CPF e autorize o Nubank. A autorização acontece dentro do app do banco.",
+      title: "Conecte o banco no Pluggy Passport",
+      text: "Entre em passport.pluggy.ai e escolha o Nubank. A autorização acontece dentro do app do banco: nunca digite sua senha do Nubank em outro lugar.",
     },
     {
       title: "Crie o acesso à API",
-      text: "No Meu Pluggy, abra API access, escolha o banco e toque em Create access. Guarde o Client ID, o Client Secret (só aparece uma vez) e o Item ID.",
+      text: "No Pluggy Passport, abra API access, escolha o banco e toque em Create access. Guarde o Client ID, o Client Secret (só aparece uma vez) e o Item ID.",
     },
     {
       title: "Cadastre as credenciais na Vercel",
       text: "No projeto, em Settings > Environment Variables, crie PLUGGY_CLIENT_ID e PLUGGY_CLIENT_SECRET e faça um novo deploy. Não envie esses valores por mensagem.",
     },
-    { title: "Volte aqui e cole o Item ID", text: "O app busca conta, cartão, caixinhas e investimentos." },
+    { title: "Volte aqui e cole o Item ID", text: "O app busca extrato, fatura, caixinhas e investimentos." },
   ];
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-5">
@@ -225,7 +256,7 @@ function ConnectionCard({
               type="button"
               disabled={pending}
               onClick={() => {
-                if (confirm(`Tirar ${c.institution} do app? Seus lançamentos não mudam. Para cancelar a autorização, use o Meu Pluggy ou o app do banco.`)) {
+                if (confirm(`Tirar ${c.institution} do app? Seus lançamentos não mudam. Para cancelar a autorização, use o Pluggy Passport ou o app do banco.`)) {
                   run(() => removeConnectionAction(c.id));
                 }
               }}
@@ -239,7 +270,7 @@ function ConnectionCard({
       </div>
       {stale && (
         <p className="mt-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">
-          O banco parou de mandar dados novos. Abra o Meu Pluggy e autorize de novo.
+          O banco parou de mandar dados novos. Abra o Pluggy Passport e autorize de novo.
         </p>
       )}
       <FieldError>{error}</FieldError>

@@ -1,4 +1,5 @@
 import "server-only";
+import { detectHint, type BankHint } from "@/lib/bank-import";
 
 /**
  * Leitura de contas e investimentos pelo Open Finance, via Pluggy (Meu Pluggy). Só consulta:
@@ -79,6 +80,7 @@ interface PluggyAccount {
   name: string;
   marketingName: string | null;
   balance: number;
+  creditData: { balanceDueDate: string | null } | null;
   bankData: {
     reservedBalances:
       | Array<{
@@ -105,6 +107,29 @@ interface PluggyInvestment {
   dueDate: string | null;
   purchaseDate: string | null;
   status: string | null;
+}
+
+interface PluggyTransaction {
+  id: string;
+  date: string;
+  description: string;
+  type: "DEBIT" | "CREDIT";
+  amount: number;
+  amountInAccountCurrency: number | null;
+  category: string | null;
+  status?: "PENDING" | "POSTED";
+  operationType: string | null;
+  merchant?: { name?: string } | null;
+  paymentData?: {
+    payer?: PluggyParticipant | null;
+    receiver?: PluggyParticipant | null;
+  } | null;
+  creditCardMetadata: { installmentNumber?: number; totalInstallments?: number } | null;
+}
+
+interface PluggyParticipant {
+  name?: string | null;
+  documentNumber?: { value?: string | null } | null;
 }
 
 export interface BankPositionInput {
@@ -149,7 +174,7 @@ export async function fetchBankSnapshot(itemId: string): Promise<BankSnapshot> {
       kind: a.type,
       balance: Number(a.balance) || 0,
       cdiPct: null,
-      dueDate: null,
+      dueDate: day(a.creditData?.balanceDueDate ?? null),
       purchaseDate: null,
     });
     // caixinhas do Nubank e parecidos: dinheiro separado dentro da conta
@@ -189,4 +214,88 @@ export async function fetchBankSnapshot(itemId: string): Promise<BankSnapshot> {
     consentExpiresAt: item.consentExpiresAt,
     positions,
   };
+}
+
+export interface BankTransactionInput {
+  externalId: string;
+  source: "account" | "card";
+  direction: "in" | "out";
+  date: string;
+  description: string;
+  bankCategory: string | null;
+  amount: number;
+  /** compra da fatura aberta: o banco ainda pode mudar */
+  pending: boolean;
+  hint: BankHint | null;
+  installment: { number: number; total: number } | null;
+}
+
+/** Meia-noite UTC é só "o dia"; outros horários são convertidos para o dia no Brasil. */
+function localDay(value: string) {
+  if (value.length === 10 || /T00:00:00(\.0+)?Z$/.test(value)) return value.slice(0, 10);
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(value));
+}
+
+function toBankTransaction(t: PluggyTransaction, source: "account" | "card"): BankTransactionInput {
+  const direction = t.type === "CREDIT" ? "in" : "out";
+  const { payer, receiver } = t.paymentData ?? {};
+  const other = direction === "out" ? receiver : payer;
+  const base = (t.description || t.merchant?.name || "Sem descrição").replace(/\s*\|\s*/g, " - ").trim();
+  // Pix costuma vir só como "Transferência enviada": acrescenta para quem foi (nunca o documento)
+  const description =
+    other?.name && !base.toLowerCase().includes(other.name.toLowerCase()) ? `${base} - ${other.name}` : base;
+  const payerDoc = payer?.documentNumber?.value;
+  const { installmentNumber: number, totalInstallments: total } = t.creditCardMetadata ?? {};
+  const bankCategory = t.category?.slice(0, 80) ?? null;
+  return {
+    externalId: t.id,
+    source,
+    direction,
+    date: localDay(t.date),
+    description: description.slice(0, 140),
+    bankCategory,
+    amount: Math.round(Math.abs(t.amountInAccountCurrency ?? t.amount) * 100) / 100,
+    pending: t.status === "PENDING",
+    hint: detectHint({
+      source,
+      direction,
+      description,
+      bankCategory,
+      operationType: t.operationType,
+      samePerson: Boolean(payerDoc) && payerDoc === receiver?.documentNumber?.value,
+    }),
+    installment:
+      number && total && total >= 2 && total <= 480 && number >= 1 && number <= total
+        ? { number, total }
+        : null,
+  };
+}
+
+/**
+ * Extrato da conta (`account`) ou compras do cartão (`card`) a partir de uma data. Deixa de fora
+ * o que ainda não aconteceu: agendamentos e parcelas futuras.
+ */
+export async function fetchBankTransactions(
+  account: { id: string; source: "account" | "card" },
+  from: string,
+  today: string,
+): Promise<BankTransactionInput[]> {
+  const result: BankTransactionInput[] = [];
+  let after: string | null = null;
+  for (let page = 0; page < 20; page++) {
+    const query = new URLSearchParams({ accountId: account.id, dateFrom: from });
+    if (after) query.set("after", after);
+    const r: { results: PluggyTransaction[]; next: string | null } = await get(`v2/transactions?${query}`);
+    for (const t of r.results) {
+      const tx = toBankTransaction(t, account.source);
+      if (tx.amount <= 0 || tx.date > today || tx.date < from) continue;
+      // na conta, pendente é agendamento; no cartão, é a compra da fatura aberta
+      if (tx.pending && tx.source === "account") continue;
+      result.push(tx);
+    }
+    after = r.next ? new URL(r.next, API).searchParams.get("after") : null;
+    if (!after) return result;
+  }
+  // incompleto: melhor avisar do que tratar o que faltou como apagado pelo banco
+  throw new Error("São lançamentos demais para buscar de uma vez.");
 }

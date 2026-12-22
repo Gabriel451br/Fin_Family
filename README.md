@@ -192,11 +192,24 @@ Central. É educativo, não é recomendação. Tabelas: `financial_goals`, `inve
 Cálculo em `src/lib/planning.ts`.
 
 ### Conexão com o banco (menu *Mais*)
-Lê saldos do Nubank e de outros bancos pelo Open Finance, via [Meu Pluggy](https://github.com/pluggyai/meu-pluggy).
-Precisa de `PLUGGY_CLIENT_ID` e `PLUGGY_CLIENT_SECRET` na Vercel; o passo a passo aparece na tela.
-Compara conta e fatura com o app e deixa usar o saldo de uma caixinha como *saldo real* da
-aplicação. Só leitura, e nada muda no app sem um toque seu. Tabelas: `bank_connections`,
-`bank_positions`.
+Lê extrato, fatura e saldos do Nubank e de outros bancos pelo Open Finance, via
+[Pluggy](https://github.com/pluggyai/meu-pluggy). Precisa de `PLUGGY_CLIENT_ID` e
+`PLUGGY_CLIENT_SECRET` na Vercel; o passo a passo aparece na tela. Só leitura.
+
+**Revisar extrato** (`/connections/review`): cada linha chega com uma categoria sugerida e só vira
+lançamento quando alguém confirma.
+- Sugestão: o que a família já escolheu para o mesmo lugar, depois o nome da categoria no texto,
+  palavras conhecidas e, por fim, a categoria da Pluggy. Sem certeza, fica para a pessoa escolher.
+- Já estava no app: compara com lançamentos (valor igual, até 3 dias), contas e receitas fixas,
+  faturas pagas, parcelas e ajustes, para nada contar duas vezes.
+- Pagamento de fatura, dinheiro entre contas próprias e caixinha não viram gasto. Estorno abate a
+  fatura. Compra parcelada pode ser cadastrada inteira em Contas.
+- Só entra o que aconteceu depois da última conferência do Caixa (conta e fatura, cada uma com a
+  sua); sem conferência, desde o começo do mês em que conectou. Limite de 90 dias.
+- Busca novidades em segundo plano ao abrir o app, no máximo a cada 6 horas.
+
+Tabelas: `bank_connections`, `bank_positions`, `bank_transactions`. Regras em
+`src/lib/bank-import.ts` (puro) e gravação em `src/lib/data/bank-import.ts`.
 
 ### Robustez (servidor sem estado)
 Gravações em várias etapas usam `transaction()` de `src/lib/db/client.ts`, nunca `sql.begin`: o
@@ -231,11 +244,3 @@ administrador, membro, visualizador) com permissões ajustáveis por pessoa.
 Abra o endereço do app no **Safari** → botão de compartilhar → **Adicionar à Tela
 de Início**. O app abre em tela cheia com o ícone da casa com gráfico (arquivo
 `src/app/apple-icon.png`; o manifesto está em `src/app/manifest.ts`).
-
-## Integração com banco / Open Finance
-
-Por enquanto todos os lançamentos são manuais. O esquema do banco já tem um
-campo `source` nas transações (`manual`, `recurring`, `import`,
-`open_finance`) preparado para, no futuro, integrar com um agregador de Open
-Finance (ex: Pluggy, Belvo) — isso exigiria criar conta e chave de API
-nesses serviços, que são pagos ou têm camada gratuita limitada.

@@ -1,6 +1,8 @@
 import { sql, transaction } from "@/lib/db/client";
 import type { BankPositionInput } from "@/lib/pluggy";
-import { fetchBankSnapshot } from "@/lib/pluggy";
+import { fetchBankSnapshot, fetchBankTransactions, pluggyConfigured } from "@/lib/pluggy";
+import { getCutoffs, importStart, storeBankTransactions } from "@/lib/data/bank-import";
+import { todayISO } from "@/lib/format";
 import { saveCheckpoint } from "@/lib/data/investments";
 
 export interface BankPosition {
@@ -76,12 +78,21 @@ export async function listConnections(familyId: string): Promise<BankConnection[
 
 /** Busca os dados na Pluggy e guarda. `itemId` cria a conexão se ela ainda não existe. */
 export async function syncConnection(familyId: string, userId: string, itemId: string) {
-  const [owner] = await sql<{ family_id: string }[]>`
-    select family_id from fin_family.bank_connections where item_id = ${itemId}
+  const [owner] = await sql<{ family_id: string; created: string }[]>`
+    select family_id, to_char(created_at at time zone 'America/Sao_Paulo', 'YYYY-MM-DD') as created
+    from fin_family.bank_connections where item_id = ${itemId}
   `;
   if (owner && owner.family_id !== familyId) throw new Error("Essa conexão já está em uso.");
 
-  const snap = await fetchBankSnapshot(itemId);
+  const today = todayISO();
+  const [snap, cutoff] = await Promise.all([fetchBankSnapshot(itemId), getCutoffs(familyId)]);
+  const fetched: Parameters<typeof storeBankTransactions>[3] = [];
+  for (const p of snap.positions) {
+    if (p.source !== "account" && p.source !== "card") continue;
+    const from = importStart(cutoff[p.source === "card" ? "credit" : "cash"], owner?.created ?? today, today);
+    const rows = from > today ? [] : await fetchBankTransactions({ id: p.externalId, source: p.source }, from, today);
+    fetched.push({ source: p.source, from, rows });
+  }
   await transaction(async (tx) => {
     const [connection] = await tx<{ id: string }[]>`
       insert into fin_family.bank_connections
@@ -125,7 +136,28 @@ export async function syncConnection(familyId: string, userId: string, itemId: s
               purchase_date = excluded.purchase_date, updated_at = now()
       `;
     }
+    await storeBankTransactions(tx, familyId, connection.id, fetched);
   });
+}
+
+/**
+ * Busca de novo as conexões paradas há mais de 6 horas. Roda em segundo plano ao abrir o app;
+ * a marcação em `synced_at` evita duas buscas ao mesmo tempo.
+ */
+export async function syncStaleConnections(familyId: string, userId: string) {
+  if (!pluggyConfigured()) return;
+  const stale = await sql<{ item_id: string; institution: string }[]>`
+    update fin_family.bank_connections set synced_at = now()
+    where family_id = ${familyId} and (synced_at is null or synced_at < now() - interval '6 hours')
+    returning item_id, institution
+  `;
+  for (const c of stale) {
+    try {
+      await syncConnection(familyId, userId, c.item_id);
+    } catch (err) {
+      console.error(`Falha ao atualizar ${c.institution}:`, err);
+    }
+  }
 }
 
 export async function resyncConnection(familyId: string, userId: string, id: string) {
