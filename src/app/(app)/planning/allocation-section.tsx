@@ -138,7 +138,8 @@ export function AllocationSection({
                 <td className="text-right">{scenario.selicNow === null ? "—" : formatPercent(scenario.selicNow)}</td>
                 <td className="text-right">{scenario.ipca12m === null ? "—" : formatPercent(scenario.ipca12m)}</td>
               </tr>
-              {scenario.focus.slice(0, 3).map((f) => (
+              {/* depois do último Copom do ano, a pesquisa não projeta mais a Selic dele */}
+              {scenario.focus.filter((f) => f.selic !== null).slice(0, 3).map((f) => (
                 <tr key={f.year} className="border-t border-slate-100">
                   <td className="py-1.5">Fim de {f.year}</td>
                   <td className="text-right">{f.selic === null ? "—" : formatPercent(f.selic)}</td>
