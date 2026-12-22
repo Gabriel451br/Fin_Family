@@ -2,7 +2,7 @@ import { requireCurrentMember } from "@/lib/auth";
 import { hasPermission } from "@/lib/permissions";
 import { listFixedItems } from "@/lib/data/fixed";
 import { listPayments } from "@/lib/data/payments";
-import { buildBills, fixedActiveInMonth, summarizeBills } from "@/lib/finance";
+import { buildBills, fixedActiveInMonth, listInstallments, summarizeBills } from "@/lib/finance";
 import {
   addMonthsISO,
   currentMonthStartISO,
@@ -24,15 +24,21 @@ export default async function FixedPage({
   const prevMonth = addMonthsISO(month, -1);
   const today = todayISO();
 
-  const [items, payments] = await Promise.all([
+  const thisMonth = currentMonthStartISO();
+
+  const [items, payments, currentPayments] = await Promise.all([
     listFixedItems(member.family_id),
     listPayments(member.family_id, prevMonth, month),
+    // o resumo das parceladas é sempre o de hoje, mesmo olhando outro mês
+    month === thisMonth
+      ? Promise.resolve(null)
+      : listPayments(member.family_id, thisMonth, thisMonth),
   ]);
 
   const bills = buildBills(items, payments, month, today);
   // contas do mês passado que ficaram sem pagar (só faz sentido olhando o mês atual)
   const overdueBefore =
-    month === currentMonthStartISO()
+    month === thisMonth
       ? buildBills(items, payments, prevMonth, today).filter((b) => b.status === "overdue")
       : [];
   const incomes = items.filter(
@@ -55,6 +61,7 @@ export default async function FixedPage({
         summary={summarizeBills(bills)}
         incomes={incomes}
         yearly={yearly}
+        installments={listInstallments(items, currentPayments ?? payments, thisMonth, today)}
         currency={member.family.currency}
         canManage={hasPermission(member, "manage_budgets_goals")}
         canPay={hasPermission(member, "add_transactions")}

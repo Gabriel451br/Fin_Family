@@ -3,6 +3,8 @@ import {
   currentMonthStartISO,
   daysInMonth,
   formatMonthShort,
+  monthParam,
+  monthsBetween,
   todayISO,
 } from "@/lib/format";
 import {
@@ -10,7 +12,9 @@ import {
   buildProjection,
   buildBills,
   buildDueAlerts,
+  fixedActiveInMonth,
   fixedTotals,
+  listInstallments,
   type BudgetRow,
   type DueAlert,
   type Projection,
@@ -23,7 +27,10 @@ import {
   type UpcomingMove,
 } from "@/lib/data/cash";
 import { getBudgetLimits } from "@/lib/data/budgets";
+import { adjustmentTotals, averageFlow, buildMonthFlows } from "@/lib/data/cashflow";
+import { buildTips, type TipsResult } from "@/lib/tips";
 import {
+  getCategoryTotals,
   getExpenseByCategory,
   getMonthlyVariableTotals,
   getWalletTotals,
@@ -39,6 +46,8 @@ export interface MonthPoint {
 export interface ExpenseSlice {
   name: string;
   amount: number;
+  /** tela que explica esse gasto (lançamentos da categoria, contas ou caixa) */
+  href: string | null;
 }
 
 /** Caixa de hoje e projeção até o fim do mês (só no mês atual). */
@@ -82,6 +91,8 @@ export interface DashboardData {
   cashAdjustment: number;
   /** contas a pagar à mão atrasadas ou que vencem em poucos dias (só no mês atual) */
   alerts: DueAlert[];
+  /** perfil de gastos e dicas (só no mês atual) */
+  tips: TipsResult | null;
 }
 
 const MAX_SLICES = 6;
@@ -89,6 +100,7 @@ const MAX_SLICES = 6;
 export async function getDashboardData(
   familyId: string,
   monthStart: string,
+  currency = "BRL",
 ): Promise<DashboardData> {
   const today = todayISO();
   const currentMonth = currentMonthStartISO();
@@ -98,7 +110,7 @@ export async function getDashboardData(
   // no mês atual também olhamos o mês seguinte (contas do dia 1º avisam no fim do mês)
   const paymentsTo = isCurrent ? addMonthsISO(monthStart, 1) : monthStart;
 
-  const [fixedItems, payments, monthlyVariable, byCategory, limits, walletVariable, adjustments, cashPosition] =
+  const [fixedItems, payments, monthlyVariable, byCategory, limits, walletVariable, adjustments, cashPosition, pastCategories] =
     await Promise.all([
     listFixedItems(familyId),
     listPayments(familyId, seriesStart, paymentsTo),
@@ -108,44 +120,46 @@ export async function getDashboardData(
     getWalletTotals(familyId, monthStart),
     getDashboardAdjustments(familyId, seriesStart, monthStart),
     isCurrent ? getCashPosition(familyId) : Promise.resolve(null),
+    isCurrent
+      ? getCategoryTotals(familyId, addMonthsISO(monthStart, -3), monthStart)
+      : Promise.resolve([]),
   ]);
 
-  const adjIn = (month: string) =>
-    (adjustments[month]?.cash.income ?? 0) +
-    (adjustments[month]?.benefit.income ?? 0) +
-    (adjustments[month]?.credit.income ?? 0);
-  const adjOut = (month: string) =>
-    (adjustments[month]?.cash.expense ?? 0) +
-    (adjustments[month]?.benefit.expense ?? 0) +
-    (adjustments[month]?.credit.expense ?? 0);
-
-  const series: MonthPoint[] = [];
-  for (let i = 0; i < 6; i++) {
-    const month = addMonthsISO(seriesStart, i);
-    const variable = monthlyVariable[month] ?? { income: 0, expense: 0 };
-    const fixed = fixedTotals(fixedItems, month, today, payments);
-    series.push({
-      month,
-      label: formatMonthShort(month),
-      income: variable.income + fixed.incomeRealized + adjIn(month),
-      expense: variable.expense + fixed.expenseRealized + adjOut(month),
-    });
-  }
+  const adj = adjustmentTotals(adjustments, monthStart);
+  const series: MonthPoint[] = buildMonthFlows({
+    from: seriesStart,
+    count: 6,
+    today,
+    items: fixedItems,
+    payments,
+    variable: monthlyVariable,
+    adjustments,
+  }).map((f) => ({ ...f, label: formatMonthShort(f.month) }));
 
   const fixed = fixedTotals(fixedItems, monthStart, today, payments);
   const variable = monthlyVariable[monthStart] ?? { income: 0, expense: 0 };
-  const realizedIncome = variable.income + fixed.incomeRealized + adjIn(monthStart);
-  const realizedExpense = variable.expense + fixed.expenseRealized + adjOut(monthStart);
+  const realizedIncome = variable.income + fixed.incomeRealized + adj.income;
+  const realizedExpense = variable.expense + fixed.expenseRealized + adj.expense;
+  const m = monthParam(monthStart);
 
   const slices: ExpenseSlice[] = byCategory.map((c) => ({
     name: c.name,
     amount: c.spent,
+    href: `/transactions?m=${m}&c=${c.categoryId ?? "none"}`,
   }));
-  if (fixed.expenseRealized > 0) {
-    slices.push({ name: "Despesas fixas", amount: fixed.expenseRealized });
+  const installmentsPaid = fixed.expenseRealizedInstallments;
+  if (fixed.expenseRealized - installmentsPaid > 0) {
+    slices.push({
+      name: "Contas fixas",
+      amount: fixed.expenseRealized - installmentsPaid,
+      href: `/fixed?m=${m}`,
+    });
   }
-  if (adjOut(monthStart) > 0) {
-    slices.push({ name: "Ajuste de caixa", amount: adjOut(monthStart) });
+  if (installmentsPaid > 0) {
+    slices.push({ name: "Compras parceladas", amount: installmentsPaid, href: `/fixed?m=${m}` });
+  }
+  if (adj.expense > 0) {
+    slices.push({ name: "Ajuste de caixa", amount: adj.expense, href: "/cash" });
   }
   slices.sort((a, b) => b.amount - a.amount);
   const expenseSlices =
@@ -154,6 +168,7 @@ export async function getDashboardData(
           ...slices.slice(0, MAX_SLICES - 1),
           {
             name: "Outras",
+            href: null,
             amount: slices
               .slice(MAX_SLICES - 1)
               .reduce((sum, s) => sum + s.amount, 0),
@@ -166,8 +181,8 @@ export async function getDashboardData(
     monthStart,
     today,
     fixed,
-    variableIncome: variable.income + adjIn(monthStart),
-    variableExpense: variable.expense + adjOut(monthStart),
+    variableIncome: variable.income + adj.income,
+    variableExpense: variable.expense + adj.expense,
     budgetRows,
   });
 
@@ -196,6 +211,49 @@ export async function getDashboardData(
         today,
       )
     : [];
+
+  let tips: TipsResult | null = null;
+  if (cashPosition) {
+    const average = averageFlow(series, monthStart);
+    const activeExpenses = fixedItems.filter(
+      (i) => i.type === "expense" && fixedActiveInMonth(i, monthStart),
+    );
+    const sum = (items: typeof activeExpenses) => items.reduce((s, i) => s + i.amount, 0);
+    const purchases = listInstallments(fixedItems, payments, monthStart, today);
+    // só vale avisar quando a compra termina logo
+    const ending = purchases.find((p) => monthsBetween(monthStart, p.lastMonth) <= 6);
+    const past = new Map(pastCategories.map((c) => [c.categoryId, c]));
+    const now = new Map(byCategory.map((c) => [c.categoryId, c]));
+    const limitOf = new Map(budgetRows.map((r) => [r.categoryId as string | null, r]));
+    const names = new Map([...pastCategories, ...byCategory].map((c) => [c.categoryId, c.name]));
+    tips = buildTips({
+      currency,
+      income: average?.income ?? projection.incomePlanned,
+      expense: average?.expense ?? projection.expensePlanned,
+      months: average?.months ?? 0,
+      fixedMonthly: sum(activeExpenses.filter((i) => i.frequency === "monthly")),
+      installments: {
+        monthly: sum(activeExpenses.filter((i) => i.installments)),
+        next: ending
+          ? {
+              name: ending.item.description,
+              lastMonth: ending.lastMonth,
+              amount: ending.item.amount,
+            }
+          : null,
+      },
+      categories: [...names].map(([id, name]) => ({
+        id,
+        name,
+        current: now.get(id)?.spent ?? 0,
+        average: average ? (past.get(id)?.total ?? 0) / average.months : 0,
+        limit: limitOf.get(id)?.limit ?? 0,
+      })),
+      daysLeft,
+      bank: cashPosition.cash.balance,
+      cardDebt: cashPosition.card.debt,
+    });
+  }
 
   return {
     month: monthStart,
@@ -237,7 +295,8 @@ export async function getDashboardData(
           };
         })()
       : null,
-    cashAdjustment: adjIn(monthStart) - adjOut(monthStart),
+    cashAdjustment: adj.income - adj.expense,
     alerts,
+    tips,
   };
 }

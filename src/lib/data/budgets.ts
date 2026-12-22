@@ -1,4 +1,4 @@
-import { sql } from "@/lib/db/client";
+import { sql, transaction } from "@/lib/db/client";
 import type { BudgetLimit } from "@/lib/finance";
 
 /**
@@ -38,7 +38,7 @@ export async function saveBudgetLimits(
   monthStart: string,
   limits: Array<{ categoryId: string; limit: number }>,
 ) {
-  await sql.begin(async (tx) => {
+  await transaction(async (tx) => {
     for (const { categoryId, limit } of limits) {
       await tx`
         insert into fin_family.budgets

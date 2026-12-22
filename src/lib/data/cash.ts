@@ -5,6 +5,7 @@ import {
   fixedActiveInMonth,
   fixedDueDate,
   fixedDueDay,
+  fixedItemName,
   fixedTotals,
   type PayMethod,
   type Wallet,
@@ -217,7 +218,7 @@ export async function getCashPosition(familyId: string): Promise<CashPosition> {
   for (const b of pendingBills) {
     upcoming.push({
       id: `out-${b.item.id}`,
-      name: b.item.description,
+      name: fixedItemName(b.item, b.month),
       date: b.dueDate,
       amount: b.item.amount,
       direction: "out",

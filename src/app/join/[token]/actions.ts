@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { actionError } from "@/lib/action-result";
 import { requireAuthUser } from "@/lib/auth";
 import { acceptInvite } from "@/lib/data/invites";
 
@@ -28,7 +29,7 @@ export async function acceptInviteAction(
       displayName,
     });
   } catch (err) {
-    return { error: err instanceof Error ? err.message : "Erro ao aceitar convite." };
+    return actionError(err);
   }
 
   redirect("/dashboard");

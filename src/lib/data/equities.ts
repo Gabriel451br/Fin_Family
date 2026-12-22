@@ -1,4 +1,4 @@
-import { sql } from "@/lib/db/client";
+import { sql, transaction } from "@/lib/db/client";
 import {
   buildPositions,
   totalsOf,
@@ -115,6 +115,33 @@ export async function addTrade(
       ${t.price}, ${t.fees}, ${t.note}, ${createdBy}
     )
   `;
+}
+
+/** Grava várias operações de uma vez (tudo ou nada). */
+export async function addTrades(
+  familyId: string,
+  createdBy: string,
+  trades: Array<Omit<Trade, "id">>,
+) {
+  if (trades.length === 0) return;
+  const rows = trades.map((t) => ({
+    family_id: familyId,
+    ticker: t.ticker,
+    asset_class: t.assetClass,
+    trade_date: t.date,
+    side: t.side,
+    quantity: t.quantity,
+    price: t.price,
+    fees: t.fees,
+    note: t.note,
+    created_by: createdBy,
+  }));
+  await transaction(async (tx) => {
+    // em blocos: o Postgres aceita no máximo 65 mil parâmetros por comando
+    for (let i = 0; i < rows.length; i += 500) {
+      await tx`insert into fin_family.equity_trades ${tx(rows.slice(i, i + 500))}`;
+    }
+  });
 }
 
 export async function removeTrade(familyId: string, id: string) {

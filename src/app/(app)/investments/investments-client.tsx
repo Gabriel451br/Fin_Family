@@ -1,16 +1,15 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { AlertTriangle, Plus, ShieldCheck } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import { formatCurrency, formatDayMonth, formatPercent } from "@/lib/format";
+import { RESERVE_GOAL_MONTHS } from "@/lib/planning";
 import { type InvestmentsOverview } from "@/lib/data/investments";
 import { investmentLabel } from "./investment-label";
 import { DetailPanel } from "./investment-detail";
 import { InvestmentForm } from "./investment-forms";
-
-/** Meta de cobertura da reserva de emergência (meses de despesa). Ajustável na fase de perfil. */
-const RESERVE_GOAL_MONTHS = 6;
 
 export function InvestmentsClient({
   overview,
@@ -33,9 +32,9 @@ export function InvestmentsClient({
     <div className="space-y-6">
       {/* Indicadores */}
       <section className="grid grid-cols-3 gap-3">
-        <Indicator name="Selic (meta)" value={indicators.selic} suffix=" a.a." />
-        <Indicator name="CDI" value={indicators.cdiAnnual} suffix=" a.a." />
-        <Indicator name="IPCA 12m" value={indicators.ipca12m} />
+        <Indicator name="Selic ao ano" value={indicators.selic} />
+        <Indicator name="CDI ao ano" value={indicators.cdiAnnual} />
+        <Indicator name="IPCA 12 meses" value={indicators.ipca12m} />
       </section>
       {overview.ratesStale && (
         <p className="flex items-start gap-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">
@@ -111,9 +110,14 @@ export function InvestmentsClient({
               <p className="mt-2 text-xs text-slate-500">
                 Reserva líquida {formatCurrency(reserve.net, currency)} ÷ despesa média de{" "}
                 {formatCurrency(reserve.monthlyExpense, currency)}/mês (últimos meses fechados).
-                Meta de referência: {RESERVE_GOAL_MONTHS} meses — vamos ajustar quando definirmos
-                o seu perfil.
+                Referência: {RESERVE_GOAL_MONTHS} meses.
               </p>
+              <Link
+                href="/planning"
+                className="mt-2 inline-block text-xs font-medium text-blue-700 hover:underline"
+              >
+                Ver nas metas →
+              </Link>
             </section>
           )}
 
@@ -227,12 +231,12 @@ export function InvestmentsClient({
   );
 }
 
-function Indicator({ name, value, suffix = "" }: { name: string; value: number | null; suffix?: string }) {
+function Indicator({ name, value }: { name: string; value: number | null }) {
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-3">
       <p className="text-[11px] text-slate-500">{name}</p>
       <p className="mt-0.5 text-base font-semibold tabular-nums text-slate-900">
-        {value === null ? "—" : `${formatPercent(value)}${suffix}`}
+        {value === null ? "—" : formatPercent(value)}
       </p>
     </div>
   );

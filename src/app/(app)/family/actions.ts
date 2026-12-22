@@ -2,6 +2,7 @@
 
 import { refreshApp } from "@/lib/revalidate";
 import { requireCurrentMember } from "@/lib/auth";
+import { actionError } from "@/lib/action-result";
 import { requirePermission, PermissionError } from "@/lib/permissions";
 import { createInvite, revokeInvite } from "@/lib/data/invites";
 import {
@@ -88,7 +89,5 @@ export async function removeMemberAction(memberId: string) {
 }
 
 function errorMessage(err: unknown) {
-  if (err instanceof PermissionError) return err.message;
-  if (err instanceof Error) return err.message;
-  return "Erro inesperado.";
+  return actionError(err).error;
 }

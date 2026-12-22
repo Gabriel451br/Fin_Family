@@ -1,4 +1,4 @@
-import { sql } from "@/lib/db/client";
+import { sql, transaction } from "@/lib/db/client";
 import { DEFAULT_PERMISSIONS, type Family } from "@/lib/types";
 import { DEFAULT_CATEGORIES } from "@/lib/data/seed-categories";
 
@@ -11,7 +11,7 @@ export async function createFamilyWithOwner(params: {
 }) {
   const { userId, email, displayName, familyName, currency = "BRL" } = params;
 
-  const family = await sql.begin(async (tx) => {
+  const family = await transaction(async (tx) => {
     const [fam] = await tx<Family[]>`
       insert into fin_family.families (name, currency, created_by)
       values (${familyName}, ${currency}, ${userId})

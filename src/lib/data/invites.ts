@@ -1,4 +1,4 @@
-import { sql } from "@/lib/db/client";
+import { sql, transaction } from "@/lib/db/client";
 import { DEFAULT_PERMISSIONS, type Invite, type MemberRole } from "@/lib/types";
 
 export async function listInvites(familyId: string): Promise<Invite[]> {
@@ -79,7 +79,7 @@ export async function acceptInvite(params: {
     throw new Error("Esse convite não está mais disponível.");
   }
 
-  await sql.begin(async (tx) => {
+  await transaction(async (tx) => {
     await tx`
       insert into fin_family.family_members
         (family_id, user_id, display_name, email, role, permissions, status, invited_by, joined_at)

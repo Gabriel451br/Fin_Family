@@ -1,6 +1,13 @@
-import { sql } from "@/lib/db/client";
+import { sql, transaction } from "@/lib/db/client";
 import { addMonthsISO, currentMonthStartISO, monthStartOf } from "@/lib/format";
-import type { FixedFrequency, FixedItem, FlowType, Wallet } from "@/lib/finance";
+import {
+  installmentProgress,
+  lastInstallmentMonth,
+  type FixedFrequency,
+  type FixedItem,
+  type FlowType,
+  type Wallet,
+} from "@/lib/finance";
 
 interface FixedRow {
   id: string;
@@ -14,6 +21,8 @@ interface FixedRow {
   wallet: Wallet;
   auto_debit: boolean;
   on_card: boolean;
+  installment_total: number | null;
+  installment_first: number | null;
 }
 
 function toItem(row: FixedRow): FixedItem {
@@ -29,14 +38,22 @@ function toItem(row: FixedRow): FixedItem {
     wallet: row.wallet,
     autoDebit: row.auto_debit,
     onCard: row.on_card,
+    installments:
+      row.installment_total !== null && row.installment_first !== null
+        ? { total: row.installment_total, first: row.installment_first }
+        : null,
   };
 }
+
+const COLUMNS = sql`
+  id, description, amount, type::text as type, frequency::text as frequency, day_of_month,
+  start_date, end_date, wallet, auto_debit, on_card, installment_total, installment_first
+`;
 
 /** Todos os itens fixos da família (inclusive os já encerrados, para o histórico dos gráficos). */
 export async function listFixedItems(familyId: string): Promise<FixedItem[]> {
   const rows = await sql<FixedRow[]>`
-    select id, description, amount, type::text as type, frequency::text as frequency,
-      day_of_month, start_date, end_date, wallet, auto_debit, on_card
+    select ${COLUMNS}
     from fin_family.recurring_rules
     where family_id = ${familyId} and is_active = true and type in ('income', 'expense')
       and frequency in ('monthly', 'yearly')
@@ -58,68 +75,139 @@ function firstYearlyMonth(monthOfYear: number) {
   return `${y}-${String(monthOfYear).padStart(2, "0")}-01`;
 }
 
-export async function createFixedItem(data: {
-  familyId: string;
+export interface FixedItemInput {
   description: string;
   amount: number;
-  type: FlowType;
-  frequency: FixedFrequency;
-  /** 1-12; só usado nas contas anuais */
+  /** 1-12; só vale para contas anuais */
   monthOfYear: number;
   dayOfMonth: number;
   wallet: Wallet;
   autoDebit: boolean;
   onCard: boolean;
-  createdBy: string;
-}) {
-  const startDate =
-    data.frequency === "yearly"
+}
+
+/** Compra parcelada: a parcela `first` cai em `startMonth` (AAAA-MM-01). */
+export interface InstallmentPlan {
+  startMonth: string;
+  first: number;
+  total: number;
+}
+
+export async function createFixedItem(
+  data: FixedItemInput & {
+    familyId: string;
+    type: FlowType;
+    frequency: FixedFrequency;
+    installments: InstallmentPlan | null;
+    createdBy: string;
+  },
+) {
+  const plan = data.installments;
+  const startDate = plan
+    ? plan.startMonth
+    : data.frequency === "yearly"
       ? firstYearlyMonth(data.monthOfYear)
       : currentMonthStartISO();
+  const endDate = plan ? lastInstallmentMonth(plan.startMonth, plan.first, plan.total) : null;
   await sql`
     insert into fin_family.recurring_rules
       (family_id, description, amount, type, frequency, interval_count, day_of_month, start_date,
-       wallet, auto_debit, on_card, created_by)
+       end_date, wallet, auto_debit, on_card, installment_total, installment_first, created_by)
     values (
       ${data.familyId}, ${data.description}, ${data.amount}, ${data.type},
-      ${data.frequency}, 1, ${data.dayOfMonth}, ${startDate},
-      ${data.wallet}, ${data.autoDebit}, ${data.onCard}, ${data.createdBy}
+      ${data.frequency}, 1, ${data.dayOfMonth}, ${startDate}, ${endDate},
+      ${data.wallet}, ${data.autoDebit}, ${data.onCard},
+      ${plan?.total ?? null}, ${plan?.first ?? null}, ${data.createdBy}
     )
   `;
 }
 
+/**
+ * Edita um item fixo. Mudanças que mexem com dinheiro (valor, conta/vale, débito automático,
+ * cartão) valem deste mês em diante: se o item já existia antes, ele é encerrado no mês passado
+ * e continua em um item novo. Sem isso, um aumento de salário reescreveria os meses passados e
+ * mudaria o saldo do banco.
+ */
 export async function updateFixedItem(
   familyId: string,
   id: string,
-  data: {
-    description: string;
-    amount: number;
-    dayOfMonth: number;
-    /** 1-12; só vale para contas anuais */
-    monthOfYear: number;
-    wallet: Wallet;
-    autoDebit: boolean;
-    onCard: boolean;
+  data: FixedItemInput & {
+    /** só para compras parceladas: novo total de parcelas */
+    installmentTotal: number | null;
   },
 ) {
-  const [row] = await sql<{ frequency: FixedFrequency; start_date: string }[]>`
-    select frequency::text as frequency, start_date
-    from fin_family.recurring_rules
-    where family_id = ${familyId} and id = ${id}
-  `;
-  if (!row) return;
+  const thisMonth = currentMonthStartISO();
+  await transaction(async (tx) => {
+    const [row] = await tx<FixedRow[]>`
+      select ${COLUMNS} from fin_family.recurring_rules
+      where family_id = ${familyId} and id = ${id}
+      for update
+    `;
+    if (!row) throw new Error("Item não encontrado.");
+    const item = toItem(row);
 
-  const startDate =
-    row.frequency === "yearly"
-      ? `${row.start_date.slice(0, 4)}-${String(data.monthOfYear).padStart(2, "0")}-01`
-      : row.start_date;
-  await sql`
-    update fin_family.recurring_rules
-    set description = ${data.description}, amount = ${data.amount},
-        day_of_month = ${data.dayOfMonth}, start_date = ${startDate},
-        wallet = ${data.wallet}, auto_debit = ${data.autoDebit}, on_card = ${data.onCard}
-    where family_id = ${familyId} and id = ${id}
-  `;
+    const total = item.installments ? (data.installmentTotal ?? item.installments.total) : null;
+    const current = installmentProgress(item, thisMonth);
+    if (item.installments && total !== null && total < Math.max(current?.number ?? 1, 2)) {
+      throw new Error(`O total de parcelas não pode ser menor que ${Math.max(current?.number ?? 1, 2)}.`);
+    }
+
+    const moneyChanged =
+      data.amount !== item.amount ||
+      data.wallet !== item.wallet ||
+      data.autoDebit !== item.autoDebit ||
+      data.onCard !== item.onCard;
+    const startedBefore = monthStartOf(item.startDate) < thisMonth;
+    const ended = item.endDate !== null && monthStartOf(item.endDate) < thisMonth;
+
+    if (moneyChanged && startedBefore && !ended) {
+      const startDate = item.frequency === "yearly" ? firstYearlyMonth(data.monthOfYear) : thisMonth;
+      const first = item.installments && current ? current.number : null;
+      const endDate =
+        first !== null && total !== null
+          ? lastInstallmentMonth(startDate, first, total)
+          : item.endDate;
+      const [created] = await tx<{ id: string }[]>`
+        insert into fin_family.recurring_rules
+          (family_id, category_id, description, amount, type, frequency, interval_count,
+           day_of_month, start_date, end_date, wallet, auto_debit, on_card, installment_total,
+           installment_first, created_by)
+        select family_id, category_id, ${data.description}, ${data.amount}, type, frequency,
+               interval_count, ${data.dayOfMonth}, ${startDate}::date, ${endDate}::date,
+               ${data.wallet}, ${data.autoDebit}, ${data.onCard}, ${total}::int, ${first}::int,
+               created_by
+        from fin_family.recurring_rules where family_id = ${familyId} and id = ${id}
+        returning id
+      `;
+      // o que já foi pago deste mês em diante acompanha o item novo
+      await tx`
+        update fin_family.fixed_payments set rule_id = ${created.id}
+        where family_id = ${familyId} and rule_id = ${id} and period_month >= ${thisMonth}::date
+      `;
+      await tx`
+        update fin_family.recurring_rules set end_date = ${addMonthsISO(thisMonth, -1)}
+        where family_id = ${familyId} and id = ${id}
+      `;
+      return;
+    }
+
+    const startDate =
+      item.frequency === "yearly"
+        ? `${item.startDate.slice(0, 4)}-${String(data.monthOfYear).padStart(2, "0")}-01`
+        : item.startDate;
+    const endDate =
+      item.installments && total !== null && !ended
+        ? lastInstallmentMonth(item.startDate, item.installments.first, total)
+        : item.endDate;
+    await tx`
+      update fin_family.recurring_rules
+      set description = ${data.description}, amount = ${data.amount},
+          day_of_month = ${data.dayOfMonth}, start_date = ${startDate}, end_date = ${endDate},
+          wallet = ${data.wallet}, auto_debit = ${data.autoDebit}, on_card = ${data.onCard},
+          installment_total = ${total}
+      where family_id = ${familyId} and id = ${id}
+    `;
+  });
 }
 
 /**
@@ -141,10 +229,10 @@ export async function removeFixedItem(familyId: string, id: string) {
     `;
     return;
   }
-  const lastMonthEnd = addMonthsISO(thisMonth, -1);
+  const lastMonth = addMonthsISO(thisMonth, -1);
   await sql`
     update fin_family.recurring_rules
-    set end_date = ${lastMonthEnd}
+    set end_date = least(coalesce(end_date, ${lastMonth}::date), ${lastMonth}::date)
     where family_id = ${familyId} and id = ${id}
   `;
 }

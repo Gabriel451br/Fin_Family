@@ -1,9 +1,11 @@
+import Link from "next/link";
+import { X } from "lucide-react";
 import { requireCurrentMember } from "@/lib/auth";
 import { hasPermission } from "@/lib/permissions";
 import { listMonthTransactions } from "@/lib/data/transactions";
 import { listCategories } from "@/lib/data/categories";
 import { listMembers } from "@/lib/data/members";
-import { parseMonthParam, formatCurrency } from "@/lib/format";
+import { monthParam, parseMonthParam, formatCurrency } from "@/lib/format";
 import { PageHeader } from "@/components/page-header";
 import { MonthNav } from "@/components/month-nav";
 import { Card } from "@/components/ui/card";
@@ -13,10 +15,10 @@ import { TransactionList } from "./transaction-list";
 export default async function TransactionsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ m?: string }>;
+  searchParams: Promise<{ m?: string; c?: string }>;
 }) {
   const { member } = await requireCurrentMember();
-  const { m } = await searchParams;
+  const { m, c: categoryFilter } = await searchParams;
   const month = parseMonthParam(m);
 
   const [transactions, allCategories, members] = await Promise.all([
@@ -34,10 +36,23 @@ export default async function TransactionsPage({
   const canAdd = hasPermission(member, "add_transactions");
   const canManageCategories = hasPermission(member, "manage_categories");
 
-  const income = transactions
+  // vindo do Painel: mostra só os gastos de uma categoria
+  const filterName =
+    categoryFilter === "none"
+      ? "Sem categoria"
+      : allCategories.find((x) => x.id === categoryFilter)?.name;
+  const visible = filterName
+    ? transactions.filter((t) =>
+        categoryFilter === "none"
+          ? t.category_id === null && t.type === "expense"
+          : t.category_id === categoryFilter,
+      )
+    : transactions;
+
+  const income = visible
     .filter((t) => t.type === "income")
     .reduce((sum, t) => sum + Number(t.amount), 0);
-  const expense = transactions
+  const expense = visible
     .filter((t) => t.type === "expense")
     .reduce((sum, t) => sum + Number(t.amount), 0);
 
@@ -48,7 +63,19 @@ export default async function TransactionsPage({
         description="Receitas e despesas do dia a dia (as contas fixas ficam em “Contas”)."
       />
 
-      {canAdd ? (
+      {filterName ? (
+        <Link
+          href={`/transactions?m=${monthParam(month)}`}
+          className="flex items-center justify-between gap-3 rounded-xl bg-blue-50 px-4 py-3 text-sm text-[#1c5cab]"
+        >
+          <span className="min-w-0 truncate">
+            Mostrando só <strong>{filterName}</strong>
+          </span>
+          <span className="flex shrink-0 items-center gap-1 text-xs font-medium">
+            <X className="h-3.5 w-3.5" aria-hidden /> Ver tudo
+          </span>
+        </Link>
+      ) : canAdd ? (
         <Card>
           <EntryForm
             categories={categories}
@@ -64,7 +91,11 @@ export default async function TransactionsPage({
       )}
 
       <div className="space-y-3">
-        <MonthNav month={month} basePath="/transactions" />
+        <MonthNav
+          month={month}
+          basePath="/transactions"
+          query={filterName ? `&c=${categoryFilter}` : ""}
+        />
         <p className="text-center text-xs text-slate-500">
           Variáveis do mês: receitas{" "}
           <span className="font-medium text-slate-700">
@@ -76,7 +107,7 @@ export default async function TransactionsPage({
           </span>
         </p>
         <TransactionList
-          transactions={transactions.map((t) => ({
+          transactions={visible.map((t) => ({
             id: t.id,
             type: t.type as "income" | "expense",
             amount: t.amount,

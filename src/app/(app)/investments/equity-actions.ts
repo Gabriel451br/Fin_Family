@@ -3,11 +3,12 @@
 import { requireCurrentMember } from "@/lib/auth";
 import { requirePermission } from "@/lib/permissions";
 import { actionError, type ActionResult } from "@/lib/action-result";
-import { parseMoney } from "@/lib/format";
+import { parseMoney, todayISO } from "@/lib/format";
+import { MAX_IMPORT_ROWS, parseB3Trades, withoutDuplicates } from "@/lib/b3-import";
 import { refreshApp } from "@/lib/revalidate";
 import { readDate, readNote } from "@/lib/validation";
 import { normalizeTicker, validateTrades, type AssetClass } from "@/lib/equities";
-import { addTrade, listTrades, removeTrade } from "@/lib/data/equities";
+import { addTrade, addTrades, listTrades, removeTrade } from "@/lib/data/equities";
 import { IBOV, refreshQuotes } from "@/lib/data/quotes";
 
 const CLASSES: AssetClass[] = ["acao", "fii", "etf", "bdr", "outro"];
@@ -67,6 +68,45 @@ export async function addTradeAction(formData: FormData): Promise<ActionResult> 
   }
   refreshApp();
   return { ok: true };
+}
+
+/** Importa o extrato de Negociação da B3. As linhas são lidas de novo aqui, no servidor. */
+export async function importTradesAction(
+  rows: string[][],
+  classes: Record<string, AssetClass>,
+): Promise<ActionResult & { message?: string }> {
+  const { user, member } = await requireCurrentMember();
+  let message: string;
+  try {
+    requirePermission(member, "manage_accounts");
+    if (!Array.isArray(rows) || rows.length > MAX_IMPORT_ROWS + 30) throw new Error("Extrato inválido.");
+    const table = rows.map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? "")) : []));
+    const existing = await listTrades(member.family_id);
+    // o tipo de um código que já está na carteira continua o mesmo
+    const known: Record<string, AssetClass> = {};
+    for (const [ticker, c] of Object.entries(classes ?? {})) if (CLASSES.includes(c)) known[ticker] = c;
+    for (const t of existing) known[t.ticker] = t.assetClass;
+
+    const { trades } = parseB3Trades(table, todayISO(), known);
+    const { fresh, duplicates } = withoutDuplicates(trades, existing);
+    const problem = validateTrades([
+      ...existing,
+      ...fresh.map((t, i) => ({ ...t, id: `novo-${i}` })),
+    ]);
+    if (problem) {
+      throw new Error(`${problem} Falta a compra: importe um período que comece antes dela.`);
+    }
+    await addTrades(member.family_id, user.id, fresh);
+    message =
+      fresh.length === 0
+        ? "Todas as operações deste extrato já estavam no app."
+        : `${fresh.length} ${fresh.length === 1 ? "operação importada" : "operações importadas"}.` +
+          (duplicates > 0 ? ` ${duplicates} já ${duplicates === 1 ? "estava" : "estavam"} no app.` : "");
+  } catch (err) {
+    return actionError(err);
+  }
+  refreshApp();
+  return { ok: true, message };
 }
 
 export async function removeTradeAction(id: string): Promise<ActionResult> {

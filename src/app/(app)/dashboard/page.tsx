@@ -15,7 +15,7 @@ export default async function DashboardPage({
   const { m } = await searchParams;
   // se algo travar, mostra a tela de erro em segundos (e não depois de 300 s)
   const data = await withTimeout(
-    getDashboardData(member.family_id, parseMonthParam(m)),
+    getDashboardData(member.family_id, parseMonthParam(m), member.family.currency),
     25_000,
     "painel",
   );

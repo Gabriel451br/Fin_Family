@@ -10,9 +10,12 @@ import {
 export function MonthNav({
   month,
   basePath,
+  query = "",
 }: {
   month: string;
   basePath: string;
+  /** filtro que deve continuar ao trocar de mês, ex: "&c=…" */
+  query?: string;
 }) {
   const prev = addMonthsISO(month, -1);
   const next = addMonthsISO(month, 1);
@@ -21,7 +24,7 @@ export function MonthNav({
   return (
     <div className="flex items-center justify-between gap-2">
       <Link
-        href={`${basePath}?m=${monthParam(prev)}`}
+        href={`${basePath}?m=${monthParam(prev)}${query}`}
         className="rounded-full border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-50"
         aria-label="Mês anterior"
       >
@@ -41,7 +44,7 @@ export function MonthNav({
         )}
       </div>
       <Link
-        href={`${basePath}?m=${monthParam(next)}`}
+        href={`${basePath}?m=${monthParam(next)}${query}`}
         className="rounded-full border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-50"
         aria-label="Próximo mês"
       >

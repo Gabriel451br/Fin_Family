@@ -1,4 +1,4 @@
-import { daysBetween, daysInMonth, monthStartOf } from "@/lib/format";
+import { addMonthsISO, daysBetween, daysInMonth, monthsBetween, monthStartOf } from "@/lib/format";
 
 export type FlowType = "income" | "expense";
 export type FixedFrequency = "monthly" | "yearly";
@@ -42,6 +42,81 @@ export interface FixedItem {
   autoDebit: boolean;
   /** despesas: cobrada no cartão de crédito (automática; cai na fatura, não na conta) */
   onCard: boolean;
+  /** compra parcelada: total de parcelas e qual delas cai em `startDate` (null = conta comum) */
+  installments: { total: number; first: number } | null;
+}
+
+/** Mês (AAAA-MM-01) da última parcela, se a parcela `first` cai em `startMonth`. */
+export function lastInstallmentMonth(startMonth: string, first: number, total: number) {
+  return addMonthsISO(monthStartOf(startMonth), total - first);
+}
+
+export interface InstallmentProgress {
+  /** parcela que cai no mês consultado (limitada a 1..total) */
+  number: number;
+  total: number;
+  lastMonth: string;
+  /** parcelas que ainda faltam, contando a do mês consultado */
+  left: number;
+  /** quanto falta pagar, contando a parcela do mês consultado */
+  leftAmount: number;
+}
+
+/** Em que parcela a compra está em determinado mês; null se não é compra parcelada. */
+export function installmentProgress(item: FixedItem, monthStart: string): InstallmentProgress | null {
+  if (!item.installments) return null;
+  const { first, total } = item.installments;
+  const raw = first + monthsBetween(item.startDate, monthStart);
+  const next = Math.max(raw, first);
+  const left = Math.max(0, total - next + 1);
+  return {
+    number: Math.min(Math.max(raw, first), total),
+    total,
+    lastMonth: lastInstallmentMonth(item.startDate, first, total),
+    left,
+    leftAmount: left * item.amount,
+  };
+}
+
+export interface InstallmentPurchase {
+  item: FixedItem;
+  /** parcelas que ainda faltam pagar (sem a deste mês, se já foi paga) */
+  left: number;
+  leftAmount: number;
+  total: number;
+  lastMonth: string;
+}
+
+/** Compras parceladas que ainda têm parcela a pagar, da que termina antes para a última. */
+export function listInstallments(
+  items: FixedItem[],
+  payments: FixedPayment[],
+  monthStart: string,
+  today: string,
+): InstallmentPurchase[] {
+  const settled = new Set(
+    buildBills(items, payments, monthStart, today)
+      .filter((b) => b.status === "paid" || b.status === "auto_done")
+      .map((b) => b.item.id),
+  );
+  const result: InstallmentPurchase[] = [];
+  for (const item of items) {
+    const p = installmentProgress(item, monthStart);
+    // encerrada antes da hora (removida ou continuada em outro item) não conta
+    if (!p || !item.endDate || monthStartOf(item.endDate) < p.lastMonth) continue;
+    const left = p.left - (settled.has(item.id) ? 1 : 0);
+    if (left <= 0) continue;
+    result.push({ item, left, leftAmount: left * item.amount, total: p.total, lastMonth: p.lastMonth });
+  }
+  return result.sort(
+    (a, b) => a.lastMonth.localeCompare(b.lastMonth) || b.leftAmount - a.leftAmount,
+  );
+}
+
+/** Nome para listas: "Geladeira 4/10" nas parceladas, o próprio nome nas demais. */
+export function fixedItemName(item: FixedItem, monthStart: string) {
+  const p = installmentProgress(item, monthStart);
+  return p ? `${item.description} ${p.number}/${p.total}` : item.description;
 }
 
 /** Pagamento de uma conta fixa em um mês específico. */
@@ -83,6 +158,8 @@ export interface FixedTotals {
   expenseRealized: number;
   /** parte de expenseRealized que foi no cartão de crédito (vai para a fatura) */
   expenseRealizedCard: number;
+  /** parte de expenseRealized que é parcela de compra */
+  expenseRealizedInstallments: number;
 }
 
 /**
@@ -110,10 +187,13 @@ export function fixedTotals(
     incomeRealizedBenefit: 0,
     expenseRealized: monthPayments.reduce((sum, p) => sum + p.amount, 0),
     expenseRealizedCard: 0,
+    expenseRealizedInstallments: 0,
   };
-  const cardIds = new Set(items.filter((i) => i.onCard).map((i) => i.id));
+  const byId = new Map(items.map((i) => [i.id, i]));
   for (const p of monthPayments) {
-    if (cardIds.has(p.ruleId)) totals.expenseRealizedCard += p.amount;
+    const item = byId.get(p.ruleId);
+    if (item?.onCard) totals.expenseRealizedCard += p.amount;
+    if (item?.installments) totals.expenseRealizedInstallments += p.amount;
   }
 
   const activeExpenseIds = new Set<string>();
@@ -141,6 +221,7 @@ export function fixedTotals(
       ) {
         totals.expenseRealized += item.amount;
         if (item.onCard) totals.expenseRealizedCard += item.amount;
+        if (item.installments) totals.expenseRealizedInstallments += item.amount;
       }
     }
   }
@@ -273,7 +354,7 @@ export function buildDueAlerts(bills: Bill[], today: string): DueAlert[] {
     .filter((b) => b.status === "overdue" || b.status === "today" || b.status === "upcoming")
     .map((b) => ({
       id: `${b.item.id}-${b.month}`,
-      name: b.item.description,
+      name: fixedItemName(b.item, b.month),
       amount: b.item.amount,
       dueDate: b.dueDate,
       daysLeft: daysBetween(today, b.dueDate),

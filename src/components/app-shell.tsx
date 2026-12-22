@@ -13,6 +13,8 @@ import {
   Settings,
   MoreHorizontal,
   Landmark,
+  Target,
+  Wallet,
   TrendingUp,
   X,
   LogOut,
@@ -26,22 +28,38 @@ type NavItem = {
   icon: React.ElementType;
 };
 
-const MAIN_NAV: NavItem[] = [
-  { href: "/dashboard", label: "Painel", icon: LayoutDashboard },
-  { href: "/transactions", label: "Lançar", icon: Plus },
-  { href: "/fixed", label: "Contas", icon: CalendarClock },
-  { href: "/budgets", label: "Orçamento", icon: PieChart },
-];
+/** Telas irmãs: aparecem juntas no menu e como abas no topo do celular. */
+type NavGroup = { title: string; items: NavItem[] };
 
-const MORE_NAV: NavItem[] = [
-  { href: "/cash", label: "Caixa e conciliação", icon: Landmark },
-  { href: "/investments", label: "Investimentos", icon: TrendingUp },
-  { href: "/categories", label: "Categorias", icon: Tags },
-  { href: "/family", label: "Família", icon: Users },
-  { href: "/settings", label: "Configurações", icon: Settings },
-];
+const HOME: NavItem = { href: "/dashboard", label: "Painel", icon: LayoutDashboard };
+const ENTRY: NavItem = { href: "/transactions", label: "Lançar", icon: Plus };
 
-const DESKTOP_NAV = [...MAIN_NAV, ...MORE_NAV];
+const MONTH_GROUP: NavGroup = {
+  title: "Mês",
+  items: [
+    { href: "/fixed", label: "Contas", icon: CalendarClock },
+    { href: "/budgets", label: "Orçamento", icon: PieChart },
+    { href: "/cash", label: "Caixa", icon: Wallet },
+  ],
+};
+
+const FUTURE_GROUP: NavGroup = {
+  title: "Futuro",
+  items: [
+    { href: "/investments", label: "Investimentos", icon: TrendingUp },
+    { href: "/planning", label: "Planejamento", icon: Target },
+  ],
+};
+
+const SETUP_GROUP: NavGroup = {
+  title: "Ajustes",
+  items: [
+    { href: "/connections", label: "Conexão com o banco", icon: Landmark },
+    { href: "/categories", label: "Categorias", icon: Tags },
+    { href: "/family", label: "Família", icon: Users },
+    { href: "/settings", label: "Configurações", icon: Settings },
+  ],
+};
 
 function isActive(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(`${href}/`);
@@ -58,10 +76,8 @@ export function AppShell({
 }) {
   const pathname = usePathname();
   const [moreOpen, setMoreOpen] = useState(false);
-  const moreActive = MORE_NAV.some((item) => isActive(pathname, item.href));
-
-  const mobileLeft = [MAIN_NAV[0], MAIN_NAV[2]];
-  const mobileRight = [MAIN_NAV[3]];
+  const inGroup = (g: NavGroup) => g.items.some((item) => isActive(pathname, item.href));
+  const section = [MONTH_GROUP, FUTURE_GROUP].find(inGroup);
 
   return (
     <div className="flex min-h-screen w-full">
@@ -72,8 +88,16 @@ export function AppShell({
           <p className="truncate text-sm text-slate-500">{familyName}</p>
         </div>
         <nav className="flex-1 space-y-1 px-3 py-4">
-          {DESKTOP_NAV.map((item) => (
+          {[HOME, ENTRY].map((item) => (
             <SideLink key={item.href} item={item} active={isActive(pathname, item.href)} />
+          ))}
+          {[MONTH_GROUP, FUTURE_GROUP, SETUP_GROUP].map((group) => (
+            <div key={group.title} className="space-y-1 pt-4">
+              <p className="px-3 text-xs font-medium text-slate-400">{group.title}</p>
+              {group.items.map((item) => (
+                <SideLink key={item.href} item={item} active={isActive(pathname, item.href)} />
+              ))}
+            </div>
           ))}
         </nav>
         <div className="border-t border-slate-200 p-3">
@@ -91,9 +115,31 @@ export function AppShell({
 
       <div className="flex min-h-screen min-w-0 flex-1 flex-col">
         {/* Cabeçalho mobile */}
-        <header className="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur md:hidden">
-          <p className="font-bold text-slate-900">Fin Family</p>
-          <p className="max-w-[55%] truncate text-xs text-slate-500">{familyName}</p>
+        <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur md:hidden">
+          <div className="flex items-center justify-between px-4 py-3">
+            <p className="font-bold text-slate-900">Fin Family</p>
+            <p className="max-w-[55%] truncate text-xs text-slate-500">{familyName}</p>
+          </div>
+          {section && (
+            <nav className="flex px-4" aria-label={section.title}>
+              {section.items.map((item) => {
+                const active = isActive(pathname, item.href);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    aria-current={active ? "page" : undefined}
+                    className={cn(
+                      "flex-1 border-b-2 py-2.5 text-center text-sm font-medium",
+                      active ? "border-[#2a78d6] text-slate-900" : "border-transparent text-slate-500",
+                    )}
+                  >
+                    {item.label}
+                  </Link>
+                );
+              })}
+            </nav>
+          )}
         </header>
 
         <main className="flex-1 px-4 py-6 pb-32 md:px-8 md:py-8 md:pb-8">{children}</main>
@@ -105,9 +151,8 @@ export function AppShell({
           aria-label="Menu principal"
         >
           <div className="grid grid-cols-5 items-end px-1">
-            {mobileLeft.map((item) => (
-              <TabLink key={item.href} item={item} active={isActive(pathname, item.href)} />
-            ))}
+            <TabLink item={HOME} active={isActive(pathname, HOME.href)} />
+            <TabLink item={MONTH_GROUP.items[0]} active={inGroup(MONTH_GROUP)} />
 
             <Link
               href="/transactions"
@@ -125,16 +170,14 @@ export function AppShell({
               Lançar
             </Link>
 
-            {mobileRight.map((item) => (
-              <TabLink key={item.href} item={item} active={isActive(pathname, item.href)} />
-            ))}
+            <TabLink item={{ ...FUTURE_GROUP.items[0], label: "Investir" }} active={inGroup(FUTURE_GROUP)} />
 
             <button
               type="button"
               onClick={() => setMoreOpen(true)}
               className={cn(
                 "flex flex-col items-center gap-0.5 py-2 text-[11px] font-medium",
-                moreActive ? "text-blue-700" : "text-slate-500",
+                inGroup(SETUP_GROUP) ? "text-blue-700" : "text-slate-500",
               )}
             >
               <MoreHorizontal className="h-5 w-5" />
@@ -172,7 +215,7 @@ export function AppShell({
               </button>
             </div>
             <div className="space-y-1" onClick={() => setMoreOpen(false)}>
-              {MORE_NAV.map((item) => (
+              {[...MONTH_GROUP.items.slice(1), FUTURE_GROUP.items[1], ...SETUP_GROUP.items].map((item) => (
                 <SideLink key={item.href} item={item} active={isActive(pathname, item.href)} />
               ))}
             </div>

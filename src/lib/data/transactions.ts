@@ -135,6 +135,22 @@ export async function getExpenseByCategory(familyId: string, monthStart: string)
   }));
 }
 
+/** Total gasto por categoria de `fromMonth` (inclusive) até antes de `beforeMonth`. */
+export async function getCategoryTotals(familyId: string, fromMonth: string, beforeMonth: string) {
+  const rows = await sql<{ category_id: string | null; name: string; total: number }[]>`
+    select t.category_id, coalesce(c.name, 'Sem categoria') as name, sum(t.amount)::float8 as total
+    from fin_family.transactions t
+    left join fin_family.categories c on c.id = t.category_id
+    where t.family_id = ${familyId}
+      and t.type = 'expense'
+      and t.status = 'confirmed'
+      and t.date >= ${fromMonth}::date
+      and t.date < ${beforeMonth}::date
+    group by t.category_id, c.name
+  `;
+  return rows.map((r) => ({ categoryId: r.category_id, name: r.name, total: Number(r.total) }));
+}
+
 export interface WalletTotals {
   cash: { income: number; expense: number };
   benefit: { income: number; expense: number };

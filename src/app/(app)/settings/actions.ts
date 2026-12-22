@@ -2,7 +2,8 @@
 
 import { refreshApp } from "@/lib/revalidate";
 import { requireCurrentMember } from "@/lib/auth";
-import { requirePermission, PermissionError } from "@/lib/permissions";
+import { actionError } from "@/lib/action-result";
+import { requirePermission } from "@/lib/permissions";
 import { updateFamilySettings } from "@/lib/data/families";
 
 export interface SettingsFormState {
@@ -23,9 +24,7 @@ export async function updateFamilySettingsAction(
 
     await updateFamilySettings(member.family_id, { name, currency });
   } catch (err) {
-    if (err instanceof PermissionError) return { error: err.message };
-    if (err instanceof Error) return { error: err.message };
-    return { error: "Erro inesperado." };
+    return actionError(err);
   }
   refreshApp();
   return { success: true };

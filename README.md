@@ -87,8 +87,9 @@ Se precisar recriar o projeto do zero (por exemplo em outra conta):
 
 ## Como o app funciona
 
-Telas pensadas para o celular. Menu principal: **Painel · Contas · Lançar · Orçamento · Mais**
-(o menu *Mais* guarda Caixa, Investimentos, Categorias, Família e Configurações).
+Telas pensadas para o celular. Menu principal: **Painel · Contas · Lançar · Investir · Mais**.
+Telas irmãs ficam em abas no topo: *Contas | Orçamento | Caixa* e *Investimentos | Planejamento*.
+O menu *Mais* também guarda Conexão com o banco, Categorias, Família e Configurações.
 
 ### Painel
 Para o mês atual, de cima para baixo:
@@ -102,7 +103,9 @@ Para o mês atual, de cima para baixo:
    são pagas, cada item sai da lista e entra no realizado.
 4. **Resultado do mês** — receitas − despesas realizadas (inclui o que foi no cartão), com o
    ajuste de caixa levado da conciliação, se houver.
-5. Gráfico dos últimos 6 meses, para onde foi o dinheiro por categoria e o **orçamento do mês**.
+5. **Dicas para o seu dinheiro**: perfil dos últimos meses fechados (fixas, dia a dia e sobra) e
+   avisos sobre orçamento, categorias que subiram, parcelas e reserva. Regras em `src/lib/tips.ts`.
+6. Para onde foi o dinheiro (cada linha abre os gastos), o **orçamento do mês** e os últimos 6 meses.
 
 Em meses passados/futuros o Painel mostra só o resultado, o gráfico e o orçamento (e, nos meses
 futuros, a projeção do resultado).
@@ -119,7 +122,12 @@ editar ou desfazer). Cada conta pode ser **mensal** ou **anual** e ter a forma d
 **eu pago** (avisa o vencimento), **débito automático** ou **cartão de crédito** (cai na fatura
 sozinha). As receitas fixas (salário, VA/VR…) ficam na mesma tela.
 
-### Caixa e conciliação (menu *Mais*)
+**Compras parceladas:** valor da parcela, próxima parcela e o fim (número de parcelas ou até uma
+data). Aparecem como "Geladeira 4/10", mostram quanto falta e somem depois da última parcela.
+Mudar valor ou forma de pagamento de um item vale deste mês em diante; os meses passados ficam
+como estavam (o item antigo é encerrado e um novo continua).
+
+### Caixa e conciliação (aba em Contas)
 Saldo esperado da **conta** e do **VA/VR**, **fatura do cartão** e **saldo livre**.
 *Conferir saldo* e *Conferir fatura* comparam com o valor real: a diferença vira ajuste (na
 primeira vez, o saldo inicial). Também há *Pagar fatura* (sai da conta, abate a fatura sem
@@ -130,7 +138,7 @@ Tabelas: `cash_adjustments`, `card_payments`.
 ### Orçamento
 Limite mensal por categoria de despesa; vale a partir do mês atual e se repete até ser alterado.
 
-### Investimentos (menu *Mais*)
+### Investimentos
 Reserva e aplicações de renda fixa: **RDB (caixinha)**, CDB, LCI, LCA, **Tesouro Prefixado** e
 **Tesouro IPCA+**. Em *Como rende* você escolhe o indexador (veja abaixo). O cadastro pede o **valor**, a **data da aplicação** (padrão: hoje) e o tipo. Com vários
 aportes e saques em datas diferentes, deixe a data de **hoje** e informe o saldo como aparece no
@@ -170,7 +178,30 @@ cotações ficam em cache (`market_quotes`): 10 min durante o pregão e 6 h fora
 em segundo plano; o botão *Atualizar cotações* força a busca. Podem ter atraso e não são oficiais.
 Tabelas: `equity_trades`, `market_quotes`. Cálculo em `src/lib/equities.ts`.
 
+**Importar da B3:** a API da Área do Investidor só atende empresas, então o app lê o extrato de
+*Negociação* baixado em Excel (ou as linhas coladas). Mostra o que achou antes de salvar, junta o
+fracionário (PETR4F) com o lote padrão, ignora opções e não repete o que já está no app. Leitura em
+`src/lib/b3-import.ts` e `src/lib/xlsx-read.ts`.
+
+### Planejamento (aba em Investir)
+**Metas** (valor, data, quanto guardar por mês e os passos), **perfil** do investidor em 6
+perguntas, **carteira** de referência com percentual por classe (nunca por ativo) comparada com o
+que você tem, e **simulador** de juros compostos. A carteira parte de percentuais fixos definidos
+no app por perfil e prazo e se ajusta em até 5 pontos ao cenário da pesquisa Focus do Banco
+Central. É educativo, não é recomendação. Tabelas: `financial_goals`, `investor_profiles`.
+Cálculo em `src/lib/planning.ts`.
+
+### Conexão com o banco (menu *Mais*)
+Lê saldos do Nubank e de outros bancos pelo Open Finance, via [Meu Pluggy](https://github.com/pluggyai/meu-pluggy).
+Precisa de `PLUGGY_CLIENT_ID` e `PLUGGY_CLIENT_SECRET` na Vercel; o passo a passo aparece na tela.
+Compara conta e fatura com o app e deixa usar o saldo de uma caixinha como *saldo real* da
+aplicação. Só leitura, e nada muda no app sem um toque seu. Tabelas: `bank_connections`,
+`bank_positions`.
+
 ### Robustez (servidor sem estado)
+Gravações em várias etapas usam `transaction()` de `src/lib/db/client.ts`, nunca `sql.begin`: o
+cliente principal não encadeia consultas e, por isso, não abre transações.
+
 Na Vercel a função "congela" entre acessos e conexões paradas com o banco podem morrer sem
 aviso, deixando a página esperando até o limite de 300 s. Por isso o cliente do banco descarta
 conexões ociosas (`idle_timeout`), usa uma consulta por vez em cada conexão (`max_pipeline: 0`,

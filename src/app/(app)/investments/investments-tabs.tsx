@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import { ChevronRight, Compass, Landmark } from "lucide-react";
 import { useState } from "react";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { formatCurrency, formatPercent } from "@/lib/format";
@@ -68,6 +70,26 @@ export function InvestmentsTabs({
           </p>
         </section>
       )}
+
+      <nav className="grid grid-cols-2 gap-3" aria-label="Atalhos de investimentos">
+        {[
+          { href: "/planning?tab=allocation", Icon: Compass, title: "Carteira e dicas", text: "Quanto por classe" },
+          { href: "/connections", Icon: Landmark, title: "Conectar banco", text: "Via Open Finance" },
+        ].map(({ href, Icon, title, text }) => (
+          <Link
+            key={href}
+            href={href}
+            className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-3 hover:bg-slate-50"
+          >
+            <Icon className="h-4 w-4 shrink-0 text-[#1c5cab]" aria-hidden />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium text-slate-900">{title}</span>
+              <span className="block truncate text-xs text-slate-500">{text}</span>
+            </span>
+            <ChevronRight className="hidden h-4 w-4 shrink-0 text-slate-300 sm:block" aria-hidden />
+          </Link>
+        ))}
+      </nav>
 
       <SegmentedControl
         label="Tipo de investimento"

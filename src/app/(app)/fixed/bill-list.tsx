@@ -2,7 +2,13 @@
 
 import { AlertTriangle, CalendarClock, CheckCircle2, Clock, RefreshCw } from "lucide-react";
 import { daysBetween, formatCurrency, formatDayMonth } from "@/lib/format";
-import { DUE_SOON_DAYS, type Bill, type BillStatus, type FixedItem } from "@/lib/finance";
+import {
+  DUE_SOON_DAYS,
+  installmentProgress,
+  type Bill,
+  type BillStatus,
+  type FixedItem,
+} from "@/lib/finance";
 
 const STATUS_STYLE: Record<BillStatus, string> = {
   paid: "text-[#1c5cab]",
@@ -105,6 +111,7 @@ export function BillList({
       {bills.map((bill) => {
         const paid = bill.status === "paid" || bill.status === "auto_done";
         const scheduled = bill.status === "auto_scheduled";
+        const installment = installmentProgress(bill.item, bill.month);
         const amount = paid ? (bill.paidAmount ?? bill.item.amount) : bill.item.amount;
         return (
           <li key={`${bill.item.id}-${bill.month}`} className="flex items-center gap-2 pr-3">
@@ -120,6 +127,11 @@ export function BillList({
                   {bill.item.description}
                   {bill.item.frequency === "yearly" && (
                     <span className="ml-2 text-xs font-normal text-slate-500">anual</span>
+                  )}
+                  {installment && (
+                    <span className="ml-2 text-xs font-normal tabular-nums text-slate-500">
+                      {installment.number}/{installment.total}
+                    </span>
                   )}
                 </span>
                 <StatusLine bill={bill} today={today} />

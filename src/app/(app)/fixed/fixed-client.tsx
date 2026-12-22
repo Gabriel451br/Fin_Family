@@ -1,15 +1,23 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, CalendarClock, Plus, RefreshCw } from "lucide-react";
+import { AlertTriangle, CalendarClock, Layers, Plus, RefreshCw } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
-import { formatCurrency, formatMonth } from "@/lib/format";
-import { WALLET_LABELS, type Bill, type BillSummary, type FixedItem, type FlowType } from "@/lib/finance";
+import { formatCurrency, formatMonth, formatMonthShort } from "@/lib/format";
+import {
+  WALLET_LABELS,
+  type Bill,
+  type BillSummary,
+  type FixedItem,
+  type FlowType,
+  type InstallmentPurchase,
+} from "@/lib/finance";
 import { DayChip, BillList } from "./bill-list";
 import { PayForm } from "./pay-form";
 import { MONTHS, FixedForm } from "./fixed-form";
+import { InstallmentForm } from "./installment-form";
 
-type Editing = { item: FixedItem | null; type: FlowType } | null;
+type Editing = { item: FixedItem | null; type: FlowType; installment?: boolean } | null;
 
 export function FixedClient({
   month,
@@ -19,6 +27,7 @@ export function FixedClient({
   summary,
   incomes,
   yearly,
+  installments,
   currency,
   canManage,
   canPay,
@@ -30,6 +39,7 @@ export function FixedClient({
   summary: BillSummary;
   incomes: FixedItem[];
   yearly: FixedItem[];
+  installments: InstallmentPurchase[];
   currency: string;
   canManage: boolean;
   canPay: boolean;
@@ -37,6 +47,8 @@ export function FixedClient({
   const [editing, setEditing] = useState<Editing>(null);
   const [paying, setPaying] = useState<Bill | null>(null);
 
+  const isInstallment = editing?.installment || Boolean(editing?.item?.installments);
+  const owed = installments.reduce((sum, i) => sum + i.leftAmount, 0);
   const total = summary.paidTotal + summary.pendingTotal + summary.autoTotal;
   const pct = total > 0 ? Math.round((summary.paidTotal / total) * 100) : 0;
   const count = summary.paidCount + summary.pendingCount + summary.autoCount;
@@ -141,6 +153,70 @@ export function FixedClient({
         )}
       </section>
 
+      {/* Compras parceladas */}
+      {(installments.length > 0 || canManage) && (
+        <section className="rounded-xl border border-slate-200 bg-white">
+          <header className="flex items-center gap-2 border-b border-slate-100 px-4 py-3">
+            <Layers className="h-4 w-4 text-slate-500" aria-hidden />
+            <h2 className="text-sm font-semibold text-slate-900">Compras parceladas</h2>
+            {owed > 0 && (
+              <span className="ml-auto text-xs tabular-nums text-slate-500">
+                faltam <span className="font-semibold text-slate-900">{formatCurrency(owed, currency)}</span>
+              </span>
+            )}
+          </header>
+          {installments.length === 0 ? (
+            <p className="px-4 py-5 text-center text-sm text-slate-500">
+              Parcelou algo? Cadastre com a data da última parcela e ela sai das contas sozinha
+              quando acabar.
+            </p>
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {installments.map(({ item, left, leftAmount, total: count, lastMonth }) => (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    disabled={!canManage}
+                    onClick={() => setEditing({ item, type: "expense" })}
+                    className="block w-full px-4 py-3 text-left enabled:hover:bg-slate-50"
+                  >
+                    <span className="flex items-baseline justify-between gap-3 text-sm">
+                      <span className="min-w-0 truncate font-medium text-slate-900">
+                        {item.description}
+                      </span>
+                      <span className="shrink-0 font-semibold tabular-nums text-slate-900">
+                        {formatCurrency(item.amount, currency)}
+                        <span className="text-xs font-normal text-slate-500">/mês</span>
+                      </span>
+                    </span>
+                    <span className="my-2 block h-1.5 overflow-hidden rounded-full bg-slate-100">
+                      <span
+                        className="block h-full rounded-full bg-[#2a78d6]"
+                        style={{ width: `${((count - left) / count) * 100}%` }}
+                      />
+                    </span>
+                    <span className="flex justify-between gap-3 text-xs text-slate-500">
+                      <span>
+                        {left === 1 ? "falta 1" : `faltam ${left}`} de {count} · até{" "}
+                        {formatMonthShort(lastMonth)}/{lastMonth.slice(2, 4)}
+                      </span>
+                      <span className="tabular-nums">{formatCurrency(leftAmount, currency)}</span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {canManage && (
+            <div className="border-t border-slate-100 p-3">
+              <AddButton onClick={() => setEditing({ item: null, type: "expense", installment: true })}>
+                Adicionar compra parcelada
+              </AddButton>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Receitas fixas */}
       <section className="rounded-xl border border-slate-200 bg-white">
         <header className="flex items-center gap-2 border-b border-slate-100 px-4 py-3">
@@ -226,23 +302,34 @@ export function FixedClient({
       )}
 
       <p className="px-1 text-xs text-slate-500">
-        Contas mensais aparecem todo mês no dia do vencimento; contas anuais (como IPVA) só no mês
-        combinado. Ao mudar um valor, o novo valor vale para este mês em diante. O Painel conta como
-        despesa fixa só o que foi marcado como pago.
+        Ao mudar um valor, o novo vale deste mês em diante. O Painel conta como despesa só o que já
+        foi pago.
       </p>
 
       <Modal
         open={editing !== null}
         onClose={() => setEditing(null)}
         title={
-          editing?.item
+          isInstallment
+            ? editing?.item
+              ? "Editar compra parcelada"
+              : "Nova compra parcelada"
+            : editing?.item
             ? "Editar item fixo"
             : editing?.type === "income"
               ? "Nova receita fixa"
               : "Nova conta fixa"
         }
       >
-        {editing && (
+        {editing && isInstallment && (
+          <InstallmentForm
+            key={editing.item?.id ?? "new-installment"}
+            item={editing.item}
+            currency={currency}
+            onDone={() => setEditing(null)}
+          />
+        )}
+        {editing && !isInstallment && (
           <FixedForm
             key={editing.item?.id ?? `new-${editing.type}`}
             item={editing.item}

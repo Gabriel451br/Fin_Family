@@ -22,6 +22,8 @@ export function formatCompact(value: number) {
 export function parseMoney(input: string): number {
   let s = input.replace(/[^\d.,-]/g, "");
   if (s.includes(",")) s = s.replace(/\./g, "").replace(",", ".");
+  // "50.000" é cinquenta mil: ponto com grupos de 3 dígitos é separador de milhar
+  else if (/^-?[1-9]\d{0,2}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "");
   const n = Number(s);
   return Number.isFinite(n) ? n : NaN;
 }
@@ -49,6 +51,13 @@ export function addMonthsISO(monthStartISO: string, delta: number) {
   const [y, m] = monthStartISO.split("-").map(Number);
   const idx = y * 12 + (m - 1) + delta;
   return `${Math.floor(idx / 12)}-${pad((idx % 12) + 1)}-01`;
+}
+
+/** Quantos meses de `a` até `b` (AAAA-MM-…): de janeiro a março = 2. */
+export function monthsBetween(a: string, b: string) {
+  const [ya, ma] = a.split("-").map(Number);
+  const [yb, mb] = b.split("-").map(Number);
+  return yb * 12 + mb - (ya * 12 + ma);
 }
 
 export function daysInMonth(monthStartISO: string) {

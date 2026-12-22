@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Plus, RefreshCw, Trash2 } from "lucide-react";
+import { FileSpreadsheet, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import { FieldError } from "@/components/ui/field";
 import { cn } from "@/lib/cn";
@@ -15,6 +15,7 @@ import {
 } from "@/lib/format";
 import { ASSET_CLASS_LABELS } from "@/lib/equities";
 import type { EquitiesOverview, EquityPositionView } from "@/lib/data/equities";
+import { B3Import } from "./b3-import";
 import { TradeForm } from "./equity-forms";
 import { refreshQuotesAction, removeTradeAction } from "./equity-actions";
 
@@ -43,6 +44,7 @@ export function EquitiesClient({
   canManage: boolean;
 }) {
   const [trading, setTrading] = useState<Trading>(null);
+  const [importing, setImporting] = useState(false);
   const [openTicker, setOpenTicker] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, startRefresh] = useTransition();
@@ -191,13 +193,22 @@ export function EquitiesClient({
       )}
 
       {canManage && (
-        <button
-          type="button"
-          onClick={() => setTrading({})}
-          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 bg-white py-3 text-sm font-medium text-slate-600 hover:bg-slate-50"
-        >
-          <Plus className="h-4 w-4" /> Registrar compra ou venda
-        </button>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={() => setTrading({})}
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 bg-white py-3 text-sm font-medium text-slate-600 hover:bg-slate-50"
+          >
+            <Plus className="h-4 w-4" /> Registrar compra ou venda
+          </button>
+          <button
+            type="button"
+            onClick={() => setImporting(true)}
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 bg-white py-3 text-sm font-medium text-slate-600 hover:bg-slate-50"
+          >
+            <FileSpreadsheet className="h-4 w-4" /> Importar extrato da B3
+          </button>
+        </div>
       )}
 
       <p className="px-1 text-xs text-slate-500">
@@ -205,6 +216,10 @@ export function EquitiesClient({
         {overview.updatedLabel ? `, atualizadas em ${overview.updatedLabel}` : ""}. Podem ter atraso
         de alguns minutos e não são oficiais. Não inclui dividendos nem impostos sobre vendas.
       </p>
+
+      <Modal open={importing} onClose={() => setImporting(false)} title="Importar extrato da B3">
+        {importing && <B3Import onDone={() => setImporting(false)} />}
+      </Modal>
 
       <Modal open={trading !== null} onClose={() => setTrading(null)} title="Compra ou venda">
         {trading && (
