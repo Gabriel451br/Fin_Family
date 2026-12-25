@@ -7,29 +7,38 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { formatCurrency, formatPercent } from "@/lib/format";
 import type { InvestmentsOverview } from "@/lib/data/investments";
 import type { EquitiesOverview } from "@/lib/data/equities";
+import { groupOf, type EquityGroup } from "@/lib/equities";
+import { cn } from "@/lib/cn";
 import { InvestmentsClient } from "./investments-client";
 import { EquitiesClient } from "./equities-client";
 
-type Tab = "fixed" | "equities";
+export type InvestmentsTab = "fixed" | "funds" | "stocks";
 
 /** Patrimônio investido (renda fixa + renda variável) e as abas de cada tipo de investimento. */
 export function InvestmentsTabs({
+  initialTab,
   fixed,
   equities,
   currency,
   canManage,
 }: {
+  initialTab: InvestmentsTab;
   fixed: InvestmentsOverview;
   equities: EquitiesOverview;
   currency: string;
   canManage: boolean;
 }) {
-  const [tab, setTab] = useState<Tab>("fixed");
+  const [tab, setTab] = useState(initialTab);
 
   const fixedValue = fixed.totals.net;
-  const equityValue = equities.totals.marketValue;
-  const total = fixedValue + equityValue;
-  const fixedPct = total > 0 ? (fixedValue / total) * 100 : 0;
+  const valueOf = (group: EquityGroup) =>
+    equities.byClass.filter((c) => groupOf(c.assetClass) === group).reduce((s, c) => s + c.value, 0);
+  const total = fixedValue + equities.totals.marketValue;
+  const parts = [
+    { label: "Renda fixa", value: fixedValue, color: "bg-[#2a78d6]" },
+    { label: "Fundos", value: valueOf("funds"), color: "bg-[#1baf7a]" },
+    { label: "Ações e ETFs", value: valueOf("stocks"), color: "bg-[#eb6834]" },
+  ].map((p) => ({ ...p, pct: total > 0 ? (p.value / total) * 100 : 0 }));
 
   return (
     <div className="space-y-6">
@@ -42,31 +51,30 @@ export function InvestmentsTabs({
             {formatCurrency(total, currency)}
           </p>
           <div
-            className="mt-3 flex h-2.5 overflow-hidden rounded-full bg-slate-100"
+            className="mt-3 flex h-2.5 gap-0.5 overflow-hidden rounded-full bg-slate-100"
             role="img"
-            aria-label={`Renda fixa ${formatPercent(fixedPct, 0)}, renda variável ${formatPercent(100 - fixedPct, 0)}`}
+            aria-label={parts.map((p) => `${p.label} ${formatPercent(p.pct, 0)}`).join(", ")}
           >
-            <div className="h-full bg-[#2a78d6]" style={{ width: `${fixedPct}%` }} />
-            <div className="h-full bg-[#eb6834]" style={{ width: `${100 - fixedPct}%` }} />
+            {parts
+              .filter((p) => p.value > 0)
+              .map((p) => (
+                <div key={p.label} className={cn("h-full", p.color)} style={{ width: `${p.pct}%` }} />
+              ))}
           </div>
-          <div className="mt-2 grid grid-cols-2 gap-3 text-xs">
-            <p className="text-slate-600">
-              <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-[#2a78d6]" />
-              Renda fixa {formatPercent(fixedPct, 0)}
-              <span className="block pl-3.5 font-medium tabular-nums text-slate-900">
-                {formatCurrency(fixedValue, currency)}
-              </span>
-            </p>
-            <p className="text-slate-600">
-              <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-[#eb6834]" />
-              Renda variável {formatPercent(100 - fixedPct, 0)}
-              <span className="block pl-3.5 font-medium tabular-nums text-slate-900">
-                {formatCurrency(equityValue, currency)}
-              </span>
-            </p>
+          <div className="mt-2 grid grid-cols-3 gap-2 text-xs">
+            {parts.map((p) => (
+              <p key={p.label} className="min-w-0 text-slate-600">
+                <span className={cn("mr-1.5 inline-block h-2 w-2 rounded-full", p.color)} />
+                {p.label}
+                <span className="block font-medium tabular-nums text-slate-900">
+                  {formatCurrency(p.value, currency)}
+                </span>
+                <span className="block text-slate-500">{formatPercent(p.pct, 0)}</span>
+              </p>
+            ))}
           </div>
           <p className="mt-2 text-[11px] text-slate-500">
-            Renda fixa pelo valor líquido estimado; renda variável pelo valor de mercado.
+            Renda fixa pelo valor líquido estimado; o resto pelo valor de mercado.
           </p>
         </section>
       )}
@@ -74,7 +82,7 @@ export function InvestmentsTabs({
       <nav className="grid grid-cols-2 gap-3" aria-label="Atalhos de investimentos">
         {[
           { href: "/planning?tab=allocation", Icon: Compass, title: "Carteira e dicas", text: "Quanto por classe" },
-          { href: "/connections", Icon: Landmark, title: "Conectar banco", text: "Via Open Finance" },
+          { href: "/connections", Icon: Landmark, title: "Extrato e banco", text: "Arquivo ou automático" },
         ].map(({ href, Icon, title, text }) => (
           <Link
             key={href}
@@ -96,7 +104,8 @@ export function InvestmentsTabs({
         value={tab}
         options={[
           { value: "fixed", label: "Renda fixa" },
-          { value: "equities", label: "Renda variável" },
+          { value: "funds", label: "Fundos" },
+          { value: "stocks", label: "Ações e ETFs" },
         ]}
         onChange={setTab}
       />
@@ -104,7 +113,7 @@ export function InvestmentsTabs({
       {tab === "fixed" ? (
         <InvestmentsClient overview={fixed} currency={currency} canManage={canManage} />
       ) : (
-        <EquitiesClient overview={equities} currency={currency} canManage={canManage} />
+        <EquitiesClient key={tab} group={tab} overview={equities} currency={currency} canManage={canManage} />
       )}
     </div>
   );

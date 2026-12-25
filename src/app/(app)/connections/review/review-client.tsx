@@ -75,10 +75,10 @@ export function ReviewClient({
         <section className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center">
           <p className="text-sm font-medium text-slate-900">Nada para revisar</p>
           <p className="mt-1 text-sm text-slate-500">
-            Compras e Pix novos aparecem aqui quando o banco envia, normalmente em até 1 dia.
+            Envie o extrato ou a fatura do banco e os lançamentos aparecem aqui, já classificados.
           </p>
           <Link href="/connections" className="mt-3 inline-block text-xs font-medium text-blue-700 hover:underline">
-            Ver conexão com o banco →
+            Enviar arquivo →
           </Link>
         </section>
       ) : (

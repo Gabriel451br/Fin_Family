@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState, useTransition } from "react";
-import { CheckCircle2, RefreshCw, Trash2 } from "lucide-react";
+import { CheckCircle2, ChevronRight, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FieldError, Input, Label, Select } from "@/components/ui/field";
 import { SubmitButton } from "@/components/ui/submit-button";
@@ -12,9 +12,11 @@ import type { BankConnection, BankPosition } from "@/lib/data/connections";
 import {
   addConnectionAction,
   applyBalanceAction,
+  discardFileRowsAction,
   removeConnectionAction,
   resyncConnectionAction,
 } from "./actions";
+import { FileImport } from "./file-import";
 
 const NEEDS_LOGIN = ["LOGIN_ERROR", "WAITING_USER_INPUT", "WAITING_USER_ACTION", "OUTDATED"];
 
@@ -24,6 +26,7 @@ export function ConnectionsClient({
   app,
   investments,
   toReview,
+  fileRows,
   canReview,
   currency,
   canManage,
@@ -33,6 +36,8 @@ export function ConnectionsClient({
   app: { bank: number; card: number } | null;
   /** lançamentos do banco esperando revisão */
   toReview: number;
+  /** quantos dos que esperam (ou já estavam no app) vieram de arquivo */
+  fileRows: number;
   canReview: boolean;
   investments: { id: string; name: string }[];
   currency: string;
@@ -50,12 +55,12 @@ export function ConnectionsClient({
 
   return (
     <div className="space-y-6">
-      {connections.length > 0 && canReview && (
+      {(connections.length > 0 || toReview > 0) && canReview && (
         <section className="rounded-2xl border border-slate-200 bg-white p-5">
-          <h2 className="text-sm font-semibold text-slate-900">Extrato e fatura</h2>
+          <h2 className="text-sm font-semibold text-slate-900">Para revisar</h2>
           <p className="mt-1 text-sm text-slate-600">
             {toReview === 0
-              ? "Tudo revisado. O app busca novidades sozinho quando você o abre."
+              ? "Tudo revisado."
               : `${toReview} ${toReview === 1 ? "lançamento espera" : "lançamentos esperam"} sua confirmação.`}
           </p>
           <Link
@@ -68,8 +73,32 @@ export function ConnectionsClient({
           >
             {toReview > 0 ? "Revisar agora" : "Abrir revisão →"}
           </Link>
+          {fileRows > 0 && <DiscardFileRows count={fileRows} />}
         </section>
       )}
+
+      {canReview && <FileImport currency={currency} />}
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-5">
+        <h2 className="text-sm font-semibold text-slate-900">Conferir saldos à mão</h2>
+        <ul className="mt-1 divide-y divide-slate-100">
+          {[
+            { href: "/cash", title: "Conta e fatura", text: "Informe o saldo real e ajuste a diferença" },
+            { href: "/investments", title: "Caixinhas e renda fixa", text: "Abra a aplicação e informe o saldo real" },
+            { href: "/investments?tab=funds", title: "Fundos e ações", text: "Compras, vendas e rendimentos" },
+          ].map((l) => (
+            <li key={l.title}>
+              <Link href={l.href} className="flex items-center gap-3 py-3 hover:bg-slate-50">
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-medium text-slate-900">{l.title}</span>
+                  <span className="block text-xs text-slate-500">{l.text}</span>
+                </span>
+                <ChevronRight className="h-4 w-4 shrink-0 text-slate-300" aria-hidden />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </section>
 
       {rows.length > 0 && (
         <section className="rounded-2xl border border-slate-200 bg-white p-5">
@@ -116,13 +145,41 @@ export function ConnectionsClient({
         />
       ))}
 
-      {!configured ? <SetupSteps /> : canManage && <AddForm first={connections.length === 0} />}
-
-      <p className="px-1 text-xs text-slate-500">
-        A conexão só lê os dados: o app não faz Pix, pagamento nem investimento. Os dados podem ter até
-        1 dia de atraso, então compare antes de ajustar.
-      </p>
+      <details className="rounded-2xl border border-slate-200 bg-white p-5" open={connections.length > 0}>
+        <summary className="cursor-pointer text-sm font-semibold text-slate-900">
+          Conexão automática <span className="font-normal text-slate-500">(opcional)</span>
+        </summary>
+        <p className="mt-2 text-xs text-slate-500">
+          Traz extrato, fatura e saldos sem arquivo, pelo Open Finance. Só lê os dados: o app não faz Pix,
+          pagamento nem investimento. Se você já enviou arquivos, nada entra em dobro.
+        </p>
+        <div className="mt-4">
+          {!configured ? <SetupSteps /> : canManage && <AddForm first={connections.length === 0} />}
+        </div>
+      </details>
     </div>
+  );
+}
+
+function DiscardFileRows({ count }: { count: number }) {
+  const [error, setError] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  return (
+    <>
+      <button
+        type="button"
+        disabled={pending}
+        onClick={() => {
+          if (confirm(`Descartar ${count} ${count === 1 ? "linha" : "linhas"} de arquivo ainda não confirmadas? O que você já confirmou não muda.`)) {
+            start(async () => setError((await discardFileRowsAction()).error ?? null));
+          }
+        }}
+        className="mt-3 block text-xs font-medium text-slate-500 hover:text-red-600 disabled:opacity-50"
+      >
+        Enviei o arquivo errado: descartar o que não confirmei
+      </button>
+      <FieldError>{error}</FieldError>
+    </>
   );
 }
 
@@ -133,7 +190,7 @@ function AddForm({ first }: { first: boolean }) {
     setError(result.error ?? null);
   }
   return (
-    <form action={submit} className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5">
+    <form action={submit} className="space-y-3">
       <h2 className="text-sm font-semibold text-slate-900">
         {first ? "Conectar o primeiro banco" : "Conectar outro banco"}
       </h2>
@@ -178,9 +235,8 @@ function SetupSteps() {
     { title: "Volte aqui e cole o Item ID", text: "O app busca extrato, fatura, caixinhas e investimentos." },
   ];
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-5">
-      <h2 className="text-sm font-semibold text-slate-900">Como conectar</h2>
-      <p className="mt-1 text-xs text-slate-500">
+    <div>
+      <p className="text-xs text-slate-500">
         O Nubank não abre uma API para o cliente ler a própria conta. O caminho é o Open Finance, por
         uma instituição autorizada. O app já está pronto para a Pluggy.
       </p>
@@ -197,7 +253,7 @@ function SetupSteps() {
           </li>
         ))}
       </ol>
-    </section>
+    </div>
   );
 }
 

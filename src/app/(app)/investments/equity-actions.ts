@@ -4,9 +4,18 @@ import { requireCurrentMember } from "@/lib/auth";
 import { requirePermission } from "@/lib/permissions";
 import { actionError, type ActionResult } from "@/lib/action-result";
 import { parseMoney, todayISO } from "@/lib/format";
-import { MAX_IMPORT_ROWS, parseB3Trades, withoutDuplicates } from "@/lib/b3-import";
+import {
+  MAX_IMPORT_ROWS,
+  parseB3Income,
+  parseB3Trades,
+  withoutDuplicates,
+  withoutKnownIncome,
+} from "@/lib/b3-import";
+import { INCOME_KIND_LABELS, type IncomeKind } from "@/lib/income";
+import { addIncome, addIncomes, listIncome, removeIncome } from "@/lib/data/income";
+import { refreshMarketFacts } from "@/lib/data/fund-facts";
 import { refreshApp } from "@/lib/revalidate";
-import { readDate, readNote } from "@/lib/validation";
+import { DATE_RE, readDate, readNote } from "@/lib/validation";
 import { normalizeTicker, validateTrades, type AssetClass } from "@/lib/equities";
 import { addTrade, addTrades, listTrades, removeTrade } from "@/lib/data/equities";
 import { IBOV, refreshQuotes } from "@/lib/data/quotes";
@@ -70,6 +79,80 @@ export async function addTradeAction(formData: FormData): Promise<ActionResult> 
   return { ok: true };
 }
 
+/** Tabela mandada pelo navegador, com limite de tamanho e só texto nas células. */
+function readTable(rows: unknown): string[][] {
+  if (!Array.isArray(rows) || rows.length > MAX_IMPORT_ROWS + 30) throw new Error("Extrato inválido.");
+  return rows.map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? "")) : []));
+}
+
+/** Importa os rendimentos do extrato de Movimentação ou Proventos da B3. */
+export async function importIncomeAction(rows: string[][]): Promise<ActionResult & { message?: string }> {
+  const { user, member } = await requireCurrentMember();
+  let message: string;
+  try {
+    requirePermission(member, "manage_accounts");
+    const items = parseB3Income(readTable(rows), todayISO());
+    if (!items || items.length === 0) throw new Error("Não achei rendimentos neste extrato.");
+    const fresh = withoutKnownIncome(items, await listIncome(member.family_id));
+    await addIncomes(member.family_id, user.id, fresh);
+    message =
+      fresh.length === 0
+        ? "Todos os rendimentos deste extrato já estavam no app."
+        : `${fresh.length} ${fresh.length === 1 ? "rendimento importado" : "rendimentos importados"}. O saldo da conta não muda.`;
+  } catch (err) {
+    return actionError(err);
+  }
+  refreshApp();
+  return { ok: true, message };
+}
+
+/** Registra um rendimento ou dividendo recebido. */
+export async function addIncomeAction(formData: FormData): Promise<ActionResult> {
+  const { user, member } = await requireCurrentMember();
+  try {
+    requirePermission(member, "manage_accounts");
+    const ticker = normalizeTicker(String(formData.get("ticker") ?? ""));
+    if (!/^[A-Z0-9]{4,12}$/.test(ticker)) throw new Error("Informe o código do ativo (ex: HGLG11).");
+    const kind = String(formData.get("kind")) as IncomeKind;
+    if (!Object.hasOwn(INCOME_KIND_LABELS, kind)) throw new Error("Escolha o tipo.");
+    const amount = parseMoney(String(formData.get("amount") ?? ""));
+    if (!(amount > 0)) throw new Error("Informe o valor recebido.");
+    const payDate = readDate(formData.get("pay_date"), "o dia do pagamento");
+    if (payDate > todayISO()) throw new Error("O pagamento ainda não aconteceu. Registre quando cair na conta.");
+    const exDate = String(formData.get("ex_date") ?? "") || null;
+    if (exDate && !DATE_RE.test(exDate)) throw new Error("Data inválida.");
+    if (exDate && payDate < exDate) throw new Error("O pagamento é sempre depois da data-ex.");
+    await addIncome({
+      familyId: member.family_id,
+      userId: user.id,
+      memberId: member.id,
+      ticker,
+      kind,
+      exDate,
+      payDate,
+      amount: Math.round(amount * 100) / 100,
+      toCash: formData.get("to_cash") === "on",
+    });
+  } catch (err) {
+    return actionError(err);
+  }
+  refreshApp();
+  return { ok: true };
+}
+
+export async function removeIncomeAction(id: string): Promise<ActionResult> {
+  const { member } = await requireCurrentMember();
+  try {
+    requirePermission(member, "manage_accounts");
+    if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error("Rendimento não encontrado.");
+    await removeIncome(member.family_id, id);
+  } catch (err) {
+    return actionError(err);
+  }
+  refreshApp();
+  return { ok: true };
+}
+
 /** Importa o extrato de Negociação da B3. As linhas são lidas de novo aqui, no servidor. */
 export async function importTradesAction(
   rows: string[][],
@@ -79,8 +162,7 @@ export async function importTradesAction(
   let message: string;
   try {
     requirePermission(member, "manage_accounts");
-    if (!Array.isArray(rows) || rows.length > MAX_IMPORT_ROWS + 30) throw new Error("Extrato inválido.");
-    const table = rows.map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? "")) : []));
+    const table = readTable(rows);
     const existing = await listTrades(member.family_id);
     // o tipo de um código que já está na carteira continua o mesmo
     const known: Record<string, AssetClass> = {};
@@ -134,7 +216,14 @@ export async function refreshQuotesAction(): Promise<ActionResult> {
   try {
     const trades = await listTrades(member.family_id);
     const symbols = [...new Set(trades.map((t) => t.ticker)), IBOV];
-    const status = await refreshQuotes(symbols);
+    const funds = [...new Set(trades.filter((t) => t.assetClass === "fii").map((t) => t.ticker))];
+    // rendimentos e valor patrimonial são extras: se a fonte falhar, as cotações ainda valem
+    const [status] = await Promise.all([
+      refreshQuotes(symbols),
+      refreshMarketFacts([...new Set(trades.map((t) => t.ticker))], funds).catch((err) =>
+        console.error("Falha ao atualizar rendimentos:", err),
+      ),
+    ]);
     if (Object.values(status).every((s) => s !== "ok")) {
       throw new Error("Não consegui buscar as cotações agora. Tente de novo em instantes.");
     }

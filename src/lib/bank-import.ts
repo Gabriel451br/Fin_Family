@@ -17,8 +17,15 @@ import {
 /** card_payment: pagou a fatura; transfer: dinheiro que mudou de lugar; refund: estorno no cartão. */
 export type BankHint = "card_payment" | "transfer" | "refund";
 
+/** De onde a linha veio. O mesmo banco pode chegar por arquivo e pela conexão automática. */
+export interface BankOrigin {
+  connection: string;
+  institution: string;
+}
+
 export interface BankRow {
   id: string;
+  origin: BankOrigin;
   source: "account" | "card";
   direction: "in" | "out";
   date: string;
@@ -41,6 +48,8 @@ export interface ExistingEntry {
   date: string;
   amount: number;
   description: string;
+  /** origem da linha do banco que criou este lançamento; null se foi digitado */
+  origin: BankOrigin | null;
 }
 
 export interface CategoryOption {
@@ -222,8 +231,13 @@ export function buildBankInbox(input: {
   cutoff: { cash: string | null; credit: string | null };
 }): BankInbox {
   const inbox: BankInbox = { pending: [], matched: [], covered: 0 };
-  const used = new Set<string>();
-  const take = (id: string) => used.add(id);
+  // Cada registro do app só casa com uma linha. A exceção é o mesmo banco vindo por arquivo e
+  // pela conexão: são duas cópias do mesmo lançamento e as duas apontam para o mesmo registro.
+  const uses = new Map<string, BankOrigin[]>();
+  const take = (id: string, by: BankOrigin) => uses.set(id, [...(uses.get(id) ?? []), by]);
+  const isUsed = (id: string, by: BankOrigin) =>
+    (uses.get(id) ?? []).some((u) => u.connection === by.connection || u.institution !== by.institution);
+  for (const e of input.entries) if (e.origin) take(e.id, e.origin);
 
   // do mais antigo para o mais novo: cada lançamento do app só casa com uma linha do banco
   const ordered = [...input.rows].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
@@ -243,11 +257,11 @@ export function buildBankInbox(input: {
     // importado antes de a conexão ser removida e refeita: mesmo dia, valor e texto
     const adjusted = input.adjustments.find(
       (a) =>
-        !used.has(a.id) && a.wallet === wallet && a.date === r.date &&
+        !isUsed(a.id, r.origin) && a.wallet === wallet && a.date === r.date &&
         a.note === r.description && sameAmount(Math.abs(a.amount), r.amount),
     );
     if (adjusted) {
-      take(adjusted.id);
+      take(adjusted.id, r.origin);
       return "Ajuste já registrado no Caixa";
     }
     if (r.hint === "card_payment") {
@@ -255,19 +269,19 @@ export function buildBankInbox(input: {
         // o mesmo pagamento aparece na conta e na fatura: vale o da conta
         const twin = ordered.find(
           (o) =>
-            o.source === "account" && o.hint === "card_payment" && !used.has(`twin:${o.id}`) &&
+            o.source === "account" && o.hint === "card_payment" && !isUsed(`twin:${o.id}`, r.origin) &&
             sameAmount(o.amount, r.amount) && distance(o.date, r.date) <= 5,
         );
         if (twin) {
-          take(`twin:${twin.id}`);
+          take(`twin:${twin.id}`, r.origin);
           return "Pagamento da fatura que saiu da conta";
         }
       }
       const paid = input.cardPayments.find(
-        (p) => !used.has(p.id) && sameAmount(p.amount, r.amount) && distance(p.date, r.date) <= 5,
+        (p) => !isUsed(p.id, r.origin) && sameAmount(p.amount, r.amount) && distance(p.date, r.date) <= 5,
       );
       if (!paid) return null;
-      take(paid.id);
+      take(paid.id, r.origin);
       return "Pagamento de fatura já registrado";
     }
 
@@ -275,8 +289,9 @@ export function buildBankInbox(input: {
     const candidates = input.entries
       .filter(
         (e) =>
-          !used.has(e.id) && e.type === type && e.wallet === wallet &&
-          sameAmount(e.amount, r.amount) && distance(e.date, r.date) <= 3,
+          !isUsed(e.id, r.origin) && e.type === type && e.wallet === wallet &&
+          sameAmount(e.amount, r.amount) && distance(e.date, r.date) <= 3 &&
+          (!e.origin || sharesWord(e.description, r.description) || e.date === r.date),
       )
       .sort(
         (a, b) =>
@@ -284,7 +299,7 @@ export function buildBankInbox(input: {
           distance(a.date, r.date) - distance(b.date, r.date),
       );
     if (candidates[0]) {
-      take(candidates[0].id);
+      take(candidates[0].id, r.origin);
       return candidates[0].description;
     }
     if (r.hint) return null;
@@ -293,10 +308,10 @@ export function buildBankInbox(input: {
       const plan = input.fixed.find(
         (f) =>
           f.installments?.total === r.installment!.total && Math.abs(f.amount - r.amount) <= 1 &&
-          !used.has(`${f.id}:${r.installment!.number}`),
+          !isUsed(`${f.id}:${r.installment!.number}`, r.origin),
       );
       if (plan) {
-        take(`${plan.id}:${r.installment.number}`);
+        take(`${plan.id}:${r.installment.number}`, r.origin);
         return `${plan.description} (parcela ${r.installment.number}/${r.installment.total})`;
       }
       if (r.installment.number > (purchases.get(purchaseKey(r)) ?? 0)) {
@@ -312,7 +327,7 @@ export function buildBankInbox(input: {
       bill.item.autoDebit ||
       input.payments.some((p) => p.ruleId === bill.item.id && p.month === bill.month);
     if (!settled) return null;
-    take(`${bill.item.id}:${bill.month}`);
+    take(`${bill.item.id}:${bill.month}`, r.origin);
     return `${bill.item.description} (${type === "income" ? "receita fixa" : "conta fixa"})`;
   }
 
@@ -328,7 +343,7 @@ export function buildBankInbox(input: {
         (sharesWord(item.description, r.description) && Math.abs(item.amount - r.amount) <= item.amount * 0.3);
       if (!close) continue;
       for (const m of [addMonthsISO(month, -1), month, addMonthsISO(month, 1)]) {
-        if (!fixedActiveInMonth(item, m) || used.has(`${item.id}:${m}`)) continue;
+        if (!fixedActiveInMonth(item, m) || isUsed(`${item.id}:${m}`, r.origin)) continue;
         const payment = input.payments.find((p) => p.ruleId === item.id && p.month === m);
         const gap = distance(payment?.paidDate ?? fixedDueDate(item, m), r.date);
         if (gap <= (payment ? 4 : 10) && (!best || gap < best.gap)) best = { item, month: m, gap };
@@ -345,7 +360,7 @@ export function buildBankInbox(input: {
     if (type === "expense" && !r.noMatch) {
       const bill = findBill(r, type);
       if (bill) {
-        take(`${bill.item.id}:${bill.month}`);
+        take(`${bill.item.id}:${bill.month}`, r.origin);
         return { kind: "bill", ruleId: bill.item.id, month: bill.month, name: bill.item.description };
       }
     }
@@ -358,6 +373,19 @@ export function buildBankInbox(input: {
     if (row.state === "imported" && (row.installment || row.hint)) findMatch(row);
   }
 
+  // a outra cópia (arquivo × conexão) de uma linha que já está na fila ou foi dispensada
+  const queued = ordered.filter((r) => r.state === "ignored");
+  const isCopy = (r: BankRow) => {
+    const copy = queued.find(
+      (o) =>
+        o.origin.connection !== r.origin.connection && o.origin.institution === r.origin.institution &&
+        o.source === r.source && o.direction === r.direction &&
+        sameAmount(o.amount, r.amount) && distance(o.date, r.date) <= 1 && !isUsed(`copy:${o.id}`, r.origin),
+    );
+    if (copy) take(`copy:${copy.id}`, r.origin);
+    return Boolean(copy);
+  };
+
   for (const row of ordered) {
     if (row.state !== "new") continue;
     const cutoff = row.source === "card" ? input.cutoff.credit : input.cutoff.cash;
@@ -365,9 +393,13 @@ export function buildBankInbox(input: {
       inbox.covered++;
       continue;
     }
-    const reason = row.noMatch ? null : findMatch(row);
-    if (reason) inbox.matched.push({ row, reason });
-    else inbox.pending.push({ row, suggestion: suggest(row) });
+    const reason = row.noMatch ? null : isCopy(row) ? "Veio também pelo arquivo ou pela conexão" : findMatch(row);
+    if (reason) {
+      inbox.matched.push({ row, reason });
+      continue;
+    }
+    queued.push(row);
+    inbox.pending.push({ row, suggestion: suggest(row) });
   }
   inbox.pending.reverse();
   inbox.matched.reverse();

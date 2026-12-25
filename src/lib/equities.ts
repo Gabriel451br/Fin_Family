@@ -16,6 +16,11 @@ export const ASSET_CLASS_LABELS: Record<AssetClass, string> = {
   outro: "Outro",
 };
 
+/** As duas abas de renda variável. */
+export type EquityGroup = "funds" | "stocks";
+
+export const groupOf = (c: AssetClass): EquityGroup => (c === "fii" ? "funds" : "stocks");
+
 export interface Trade {
   id: string;
   ticker: string;

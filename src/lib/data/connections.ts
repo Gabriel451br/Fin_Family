@@ -35,7 +35,7 @@ export async function listConnections(familyId: string): Promise<BankConnection[
              to_char(source_updated_at at time zone 'America/Sao_Paulo', 'YYYY-MM-DD') as source_date,
              to_char(consent_expires_at at time zone 'America/Sao_Paulo', 'YYYY-MM-DD') as consent_date
       from fin_family.bank_connections
-      where family_id = ${familyId}
+      where family_id = ${familyId} and not manual
       order by created_at asc
     `,
     sql<
@@ -148,7 +148,7 @@ export async function syncStaleConnections(familyId: string, userId: string) {
   if (!pluggyConfigured()) return;
   const stale = await sql<{ item_id: string; institution: string }[]>`
     update fin_family.bank_connections set synced_at = now()
-    where family_id = ${familyId} and (synced_at is null or synced_at < now() - interval '6 hours')
+    where family_id = ${familyId} and not manual and (synced_at is null or synced_at < now() - interval '6 hours')
     returning item_id, institution
   `;
   for (const c of stale) {
@@ -162,7 +162,7 @@ export async function syncStaleConnections(familyId: string, userId: string) {
 
 export async function resyncConnection(familyId: string, userId: string, id: string) {
   const [row] = await sql<{ item_id: string }[]>`
-    select item_id from fin_family.bank_connections where id = ${id} and family_id = ${familyId}
+    select item_id from fin_family.bank_connections where id = ${id} and family_id = ${familyId} and not manual
   `;
   if (!row) throw new Error("Conexão não encontrada.");
   await syncConnection(familyId, userId, row.item_id);

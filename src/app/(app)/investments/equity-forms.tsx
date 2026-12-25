@@ -62,7 +62,7 @@ export function TradeForm({
             maxLength={12}
             autoCapitalize="characters"
             autoComplete="off"
-            placeholder="Ex: PETR4"
+            placeholder={presetClass === "fii" ? "Ex: HGLG11" : "Ex: PETR4"}
             value={ticker}
             readOnly={Boolean(presetTicker)}
             onChange={(e) => setTicker(e.target.value.toUpperCase())}

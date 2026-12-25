@@ -89,7 +89,7 @@ Se precisar recriar o projeto do zero (por exemplo em outra conta):
 
 Telas pensadas para o celular. Menu principal: **Painel · Contas · Lançar · Investir · Mais**.
 Telas irmãs ficam em abas no topo: *Contas | Orçamento | Caixa* e *Investimentos | Planejamento*.
-O menu *Mais* também guarda Conexão com o banco, Categorias, Família e Configurações.
+O menu *Mais* também guarda Extrato e banco, Categorias, Família e Configurações.
 
 ### Painel
 Para o mês atual, de cima para baixo:
@@ -164,11 +164,11 @@ mercado):**
   IOF seguem a mesma regra dos pós-fixados (LCI/LCA isentas; o Tesouro não considera a taxa de
   custódia da B3). *Informar saldo real* recalibra qualquer um deles.
 
-### Renda variável (aba dentro de Investimentos)
+### Fundos e Ações e ETFs (abas dentro de Investimentos)
 Ações, FIIs, ETFs e BDRs a partir das **compras e vendas** que você registra (código, data,
 quantidade, preço e taxas). O app calcula **posição, preço médio (com taxas), valor de mercado,
 resultado, variação do dia** e o lucro já realizado nas vendas, e mostra o **Ibovespa** e a
-divisão do patrimônio entre renda fixa e renda variável. Ao registrar um ativo novo, o código é
+divisão do patrimônio entre renda fixa, fundos e ações. Ao registrar um ativo novo, o código é
 conferido na bolsa; vendas acima do que se tinha na data são recusadas.
 
 **Cotações:** não existe API oficial gratuita da B3 em tempo real, então o app usa a
@@ -178,9 +178,20 @@ cotações ficam em cache (`market_quotes`): 10 min durante o pregão e 6 h fora
 em segundo plano; o botão *Atualizar cotações* força a busca. Podem ter atraso e não são oficiais.
 Tabelas: `equity_trades`, `market_quotes`. Cálculo em `src/lib/equities.ts`.
 
+**Rendimentos e dividendos:** o Yahoo Finance informa o valor por cota e a data-ex; o app multiplica
+pela quantidade que a família tinha no dia anterior. É uma estimativa até alguém tocar em *Recebi*
+(ou registrar à mão, ou importar da B3), quando vale o valor informado. *Recebi* pode lançar a
+receita na conta; excluir o recebimento exclui também a receita. O histórico não mexe no caixa.
+Para FIIs, o **valor patrimonial por cota** e os cotistas vêm do informe mensal da
+[CVM](https://dados.cvm.gov.br/dataset/fii-doc-inf_mensal) (o rendimento mensal do informe não é
+confiável e não é usado). Cache de 12 h para proventos e 3 dias para a CVM, em segundo plano. O
+Funds Explorer não tem API pública; o detalhe do fundo só traz o link. Tabelas: `market_dividends`,
+`market_facts`, `equity_income`. Cálculo em `src/lib/income.ts`, busca em `src/lib/data/fund-facts.ts`.
+
 **Importar da B3:** a API da Área do Investidor só atende empresas, então o app lê o extrato de
 *Negociação* baixado em Excel (ou as linhas coladas). Mostra o que achou antes de salvar, junta o
-fracionário (PETR4F) com o lote padrão, ignora opções e não repete o que já está no app. Leitura em
+fracionário (PETR4F) com o lote padrão, ignora opções e não repete o que já está no app. O extrato de
+*Movimentação* (ou *Proventos*) traz os rendimentos recebidos. Leitura em
 `src/lib/b3-import.ts` e `src/lib/xlsx-read.ts`.
 
 ### Planejamento (aba em Investir)
@@ -191,8 +202,13 @@ no app por perfil e prazo e se ajusta em até 5 pontos ao cenário da pesquisa F
 Central. É educativo, não é recomendação. Tabelas: `financial_goals`, `investor_profiles`.
 Cálculo em `src/lib/planning.ts`.
 
-### Conexão com o banco (menu *Mais*)
-Lê extrato, fatura e saldos do Nubank e de outros bancos pelo Open Finance, via
+### Extrato e banco (menu *Mais*)
+**Por arquivo (sem API):** envia o extrato da conta ou a fatura em OFX, CSV ou Excel, exportados do
+app do banco. Os lançamentos vão para a mesma revisão da conexão automática e reenviar o mesmo
+período não duplica. CPF, CNPJ e dados bancários são tirados da descrição e o arquivo não é guardado.
+Leitura em `src/lib/bank-file.ts`. Saldos se conferem à mão no Caixa e em Investimentos.
+
+**Conexão automática (opcional):** lê extrato, fatura e saldos do Nubank e de outros bancos pelo Open Finance, via
 [Pluggy](https://github.com/pluggyai/meu-pluggy). Precisa de `PLUGGY_CLIENT_ID` e
 `PLUGGY_CLIENT_SECRET` na Vercel; o passo a passo aparece na tela. Só leitura.
 

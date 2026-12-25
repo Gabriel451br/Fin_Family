@@ -1,14 +1,15 @@
 /**
  * Lê a primeira planilha de um arquivo .xlsx no navegador, sem biblioteca: um xlsx é um zip com
- * XML dentro. Só o necessário para extratos simples (texto e números).
+ * XML dentro. Só o necessário para extratos simples (texto e números). A leitura do zip também
+ * serve no servidor.
  */
 
 const MAX_SHEET_BYTES = 40_000_000;
 
-async function inflate(data: Uint8Array): Promise<string> {
+async function inflate(data: Uint8Array, encoding: string): Promise<string> {
   const stream = new Blob([data as BlobPart]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
   const reader = stream.getReader();
-  const decoder = new TextDecoder();
+  const decoder = new TextDecoder(encoding);
   let text = "";
   let size = 0;
   for (;;) {
@@ -21,7 +22,7 @@ async function inflate(data: Uint8Array): Promise<string> {
 }
 
 /** Arquivos do zip por nome, lidos do diretório central. */
-function zipEntries(bytes: Uint8Array) {
+export function zipEntries(bytes: Uint8Array, encoding = "utf-8") {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let end = bytes.length - 22;
   while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--;
@@ -37,7 +38,7 @@ function zipEntries(bytes: Uint8Array) {
     entries.set(name, async () => {
       const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
       const data = bytes.subarray(start, start + size);
-      return method === 0 ? new TextDecoder().decode(data) : inflate(data);
+      return method === 0 ? new TextDecoder(encoding).decode(data) : inflate(data, encoding);
     });
     at += 46 + nameLength + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
   }

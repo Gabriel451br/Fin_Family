@@ -5,15 +5,22 @@ import { FileSpreadsheet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FieldError, Label, Select, Textarea } from "@/components/ui/field";
 import { ASSET_CLASS_LABELS, type AssetClass } from "@/lib/equities";
-import { parseB3Trades, splitTable, type ImportResult } from "@/lib/b3-import";
-import { formatDate, todayISO } from "@/lib/format";
+import {
+  parseB3Income,
+  parseB3Trades,
+  splitTable,
+  type ImportResult,
+  type ImportedIncome,
+} from "@/lib/b3-import";
+import { formatCurrency, formatDate, todayISO } from "@/lib/format";
 import { readFirstSheet } from "@/lib/xlsx-read";
-import { importTradesAction } from "./equity-actions";
+import { importIncomeAction, importTradesAction } from "./equity-actions";
 
-/** Importa o extrato de Negociação da B3: escolhe o arquivo, confere e salva. */
+/** Importa extratos da B3 (Negociação, Movimentação ou Proventos): escolhe, confere e salva. */
 export function B3Import({ onDone }: { onDone: () => void }) {
   const [rows, setRows] = useState<string[][] | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
+  const [income, setIncome] = useState<ImportedIncome[] | null>(null);
   const [classes, setClasses] = useState<Record<string, AssetClass>>({});
   const [pasted, setPasted] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -22,6 +29,14 @@ export function B3Import({ onDone }: { onDone: () => void }) {
 
   function load(table: string[][]) {
     try {
+      const received = parseB3Income(table, todayISO());
+      if (received) {
+        if (received.length === 0) throw new Error("Não achei rendimentos nem dividendos neste extrato.");
+        setRows(table);
+        setIncome(received);
+        setError(null);
+        return;
+      }
       const parsed = parseB3Trades(table, todayISO());
       if (parsed.trades.length === 0) throw new Error("Não achei nenhuma compra ou venda à vista no extrato.");
       setRows(table);
@@ -44,7 +59,7 @@ export function B3Import({ onDone }: { onDone: () => void }) {
   function save() {
     if (!rows) return;
     startSaving(async () => {
-      const r = await importTradesAction(rows, classes);
+      const r = income ? await importIncomeAction(rows) : await importTradesAction(rows, classes);
       if (r.error) setError(r.error);
       else setMessage(r.message ?? "Importado.");
     });
@@ -56,6 +71,41 @@ export function B3Import({ onDone }: { onDone: () => void }) {
         <p className="text-sm text-slate-700">{message}</p>
         <Button size="lg" className="w-full" onClick={onDone}>
           Fechar
+        </Button>
+      </div>
+    );
+  }
+
+  if (income) {
+    const dates = income.map((i) => i.payDate).sort();
+    const tickers = [...new Set(income.map((i) => i.ticker))].sort();
+    return (
+      <div className="space-y-4">
+        <p className="text-sm text-slate-700">
+          <strong>
+            {income.length} {income.length === 1 ? "rendimento" : "rendimentos"}
+          </strong>{" "}
+          somando {formatCurrency(income.reduce((s, i) => s + i.amount, 0))}, de {formatDate(dates[0])} a{" "}
+          {formatDate(dates[dates.length - 1])}. Os que já estão no app não entram de novo.
+        </p>
+        <p className="max-h-24 overflow-y-auto text-xs leading-relaxed text-slate-500">{tickers.join(", ")}</p>
+        <p className="text-xs text-slate-500">
+          Entram só no histórico de rendimentos. O saldo da conta não muda.
+        </p>
+        <FieldError>{error}</FieldError>
+        <Button size="lg" className="w-full" disabled={saving} onClick={save}>
+          {saving ? "Importando..." : "Importar rendimentos"}
+        </Button>
+        <Button
+          variant="ghost"
+          className="w-full"
+          disabled={saving}
+          onClick={() => {
+            setIncome(null);
+            setError(null);
+          }}
+        >
+          Escolher outro arquivo
         </Button>
       </div>
     );
@@ -145,7 +195,10 @@ export function B3Import({ onDone }: { onDone: () => void }) {
           </a>
           .
         </li>
-        <li>Em Extratos, abra Negociação e escolha o período.</li>
+        <li>
+          Em Extratos, abra Negociação (compras e vendas) ou Movimentação (rendimentos) e escolha o
+          período.
+        </li>
         <li>Baixe em Excel e envie o arquivo aqui.</li>
       </ol>
       <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 py-6 text-sm font-medium text-blue-700 focus-within:ring-2 focus-within:ring-blue-200 hover:bg-slate-50">

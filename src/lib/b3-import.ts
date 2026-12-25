@@ -2,9 +2,11 @@
  * Lê o extrato de Negociação da Área do Investidor da B3 (planilha Excel, CSV ou linhas coladas).
  * As colunas são achadas pelo nome no cabeçalho, em qualquer ordem, porque a B3 pode mudar o
  * formato. O que não for compra ou venda de ação, FII, ETF ou BDR à vista é listado como ignorado.
+ * Também lê os rendimentos dos extratos de Movimentação e de Proventos.
  */
 
 import { suggestAssetClass, type AssetClass, type Trade } from "@/lib/equities";
+import type { IncomeKind, IncomeRecord } from "@/lib/income";
 import { parseMoney } from "@/lib/format";
 
 export type ImportedTrade = Omit<Trade, "id">;
@@ -146,4 +148,61 @@ export function withoutDuplicates(incoming: ImportedTrade[], existing: Trade[]) 
     return left === 0;
   });
   return { fresh, duplicates: incoming.length - fresh.length };
+}
+
+export type ImportedIncome = Pick<IncomeRecord, "ticker" | "kind" | "payDate" | "amount">;
+
+const INCOME_COLUMNS = {
+  date: /^(data|pagamento)/,
+  kind: /^(movimentacao|tipo de evento|evento)/,
+  product: /^(produto|codigo|ativo)/,
+  amount: /^valor (da operacao|liquido)/,
+} as const;
+
+const INCOME_KINDS: Array<[RegExp, IncomeKind]> = [
+  [/^rendimento$/, "rendimento"],
+  [/^dividendos?$/, "dividendo"],
+  [/^juros sobre capital proprio$/, "jcp"],
+];
+
+/**
+ * Rendimentos do extrato de Movimentação ou de Proventos da B3; null se a tabela não é nenhum
+ * deles. "Transferido" e outros eventos de custódia não são dinheiro recebido e ficam de fora.
+ */
+export function parseB3Income(rows: string[][], today: string): ImportedIncome[] | null {
+  type Column = keyof typeof INCOME_COLUMNS;
+  for (let i = 0; i < Math.min(rows.length, 30); i++) {
+    const names = rows[i].map(plain);
+    const index = Object.fromEntries(
+      (Object.keys(INCOME_COLUMNS) as Column[]).map((c) => [c, names.findIndex((n) => INCOME_COLUMNS[c].test(n))]),
+    ) as Record<Column, number>;
+    if (Object.values(index).some((v) => v < 0)) continue;
+    const way = names.findIndex((n) => /^entrada/.test(n));
+    const body = rows.slice(i + 1);
+    if (body.length > MAX_IMPORT_ROWS) throw new Error(`São linhas demais: envie até ${MAX_IMPORT_ROWS} por vez.`);
+    return body.flatMap((row) => {
+      const kind = INCOME_KINDS.find(([re]) => re.test(plain(row[index.kind] ?? "")))?.[1];
+      const payDate = readSheetDate(row[index.date] ?? "");
+      const ticker = (row[index.product] ?? "").split(" - ")[0].trim().toUpperCase();
+      const amount = parseMoney(row[index.amount] ?? "");
+      if (!kind || !payDate || payDate > today || !/^[A-Z][A-Z0-9]{3}\d{1,2}$/.test(ticker)) return [];
+      if (!(amount > 0) || (way >= 0 && /^debito/.test(plain(row[way] ?? "")))) return [];
+      return [{ ticker, kind, payDate, amount: Math.round(amount * 100) / 100 }];
+    });
+  }
+  return null;
+}
+
+/** Tira os rendimentos que já estão no app (mesmo código e valor, pagos em até 5 dias). */
+export function withoutKnownIncome(incoming: ImportedIncome[], existing: IncomeRecord[]) {
+  const left = [...existing];
+  return incoming.filter((i) => {
+    const at = left.findIndex(
+      (e) =>
+        e.ticker === i.ticker && Math.abs(e.amount - i.amount) < 0.011 &&
+        Math.abs(Date.parse(e.payDate) - Date.parse(i.payDate)) <= 5 * 86_400_000,
+    );
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  });
 }

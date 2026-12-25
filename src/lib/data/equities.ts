@@ -1,14 +1,22 @@
 import { sql, transaction } from "@/lib/db/client";
 import {
   buildPositions,
+  groupOf,
+  suggestAssetClass,
   totalsOf,
   valuePosition,
   type AssetClass,
+  type EquityGroup,
   type EquityTotals,
   type PositionValue,
   type Trade,
 } from "@/lib/equities";
 import { IBOV, getQuotes } from "@/lib/data/quotes";
+import { getMarketFacts, type FundFacts } from "@/lib/data/fund-facts";
+import { getCutoffs } from "@/lib/data/bank-import";
+import { listIncome } from "@/lib/data/income";
+import { buildIncome, type IncomeLine, type TickerIncome } from "@/lib/income";
+import { todayISO } from "@/lib/format";
 import { timed } from "@/lib/timeout";
 import type { MarketQuote } from "@/lib/data/quotes";
 
@@ -48,6 +56,14 @@ export interface EquityPositionView extends PositionValue {
   name: string | null;
   /** quando a cotação foi buscada (ex: 02/12 15:42); null se não há cotação */
   quoteLabel: string | null;
+  income: TickerIncome | null;
+  /** rendimento dos últimos 12 meses sobre a cotação, em % (null sem histórico) */
+  yield12: number | null;
+  /** o mesmo sobre o preço médio pago */
+  yieldOnCost: number | null;
+  facts: FundFacts | null;
+  /** cotação ÷ valor patrimonial da cota */
+  priceToNav: number | null;
 }
 
 export interface EquitiesOverview {
@@ -57,6 +73,12 @@ export interface EquitiesOverview {
   byClass: Array<{ assetClass: AssetClass; value: number }>;
   ibov: { price: number; dayPct: number | null } | null;
   updatedLabel: string | null;
+  /** lucro já realizado em vendas, por aba */
+  realized: Record<EquityGroup, number>;
+  /** rendimentos e dividendos, do mais novo para o mais antigo */
+  income: Array<IncomeLine & { group: EquityGroup }>;
+  /** última conferência da conta: o que caiu até ali já está no saldo */
+  cashCheckedOn: string | null;
 }
 
 export async function getEquitiesOverview(familyId: string): Promise<EquitiesOverview> {
@@ -68,12 +90,33 @@ export async function getEquitiesOverview(familyId: string): Promise<EquitiesOve
     getQuotes([...open.map((p) => p.ticker), IBOV]),
   ).catch(() => new Map<string, MarketQuote>());
 
+  // inclui o que já foi vendido: os rendimentos antigos continuam no histórico
+  const classes = new Map(trades.map((t) => [t.ticker, t.assetClass]));
+  const tickers = [...classes.keys()];
+  const [market, records, cutoffs] = await Promise.all([
+    timed("renda variável: rendimentos", 9_000, () =>
+      getMarketFacts(tickers, tickers.filter((t) => classes.get(t) === "fii")),
+    ).catch(() => ({ events: [], facts: new Map<string, FundFacts>() })),
+    listIncome(familyId),
+    getCutoffs(familyId),
+  ]);
+  const income = buildIncome({ trades, events: market.events, records, today: todayISO() });
+
   const positions: EquityPositionView[] = open.map((p) => {
     const q = quotes.get(p.ticker);
+    const own = income.byTicker[p.ticker] ?? null;
+    const facts = market.facts.get(p.ticker) ?? null;
+    const ratio = q && facts ? q.price / facts.nav : null;
     return {
       ...valuePosition(p, q ? { price: q.price, prevClose: q.prevClose } : null),
       name: q?.name ?? null,
       quoteLabel: q?.fetchedLabel ?? null,
+      income: own,
+      yield12: own && own.perShare12 > 0 && q ? (own.perShare12 / q.price) * 100 : null,
+      yieldOnCost: own && own.perShare12 > 0 ? (own.perShare12 / p.avgPrice) * 100 : null,
+      facts,
+      // fora dessa faixa é informe errado ou cota desdobrada, não preço
+      priceToNav: ratio !== null && ratio > 0.1 && ratio < 10 ? ratio : null,
     };
   });
 
@@ -99,6 +142,12 @@ export async function getEquitiesOverview(familyId: string): Promise<EquitiesOve
       [...quotes.values()]
         .sort((a, b) => a.ageSeconds - b.ageSeconds)
         .map((q) => q.fetchedLabel)[0] ?? null,
+    realized: {
+      funds: buildPositions(trades.filter((t) => groupOf(t.assetClass) === "funds")).realizedTotal,
+      stocks: buildPositions(trades.filter((t) => groupOf(t.assetClass) === "stocks")).realizedTotal,
+    },
+    income: income.lines.map((l) => ({ ...l, group: groupOf(classes.get(l.ticker) ?? suggestAssetClass(l.ticker)) })),
+    cashCheckedOn: cutoffs.cash,
   };
 }
 

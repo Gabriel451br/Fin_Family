@@ -54,7 +54,7 @@ const FUTURE_GROUP: NavGroup = {
 const SETUP_GROUP: NavGroup = {
   title: "Ajustes",
   items: [
-    { href: "/connections", label: "Conexão com o banco", icon: Landmark },
+    { href: "/connections", label: "Extrato e banco", icon: Landmark },
     { href: "/categories", label: "Categorias", icon: Tags },
     { href: "/family", label: "Família", icon: Users },
     { href: "/settings", label: "Configurações", icon: Settings },

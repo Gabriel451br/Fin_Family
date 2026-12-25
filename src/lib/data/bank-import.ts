@@ -1,9 +1,11 @@
 import type { TransactionSql } from "postgres";
 import { sql, transaction } from "@/lib/db/client";
-import { addMonthsISO, currentMonthStartISO, daysBetween, monthStartOf } from "@/lib/format";
+import { addMonthsISO, currentMonthStartISO, daysBetween, monthStartOf, todayISO } from "@/lib/format";
+import { readInstallment, withFileIds, type BankFileRow } from "@/lib/bank-file";
 import { lastInstallmentMonth, type FlowType, type PayMethod } from "@/lib/finance";
 import {
   buildBankInbox,
+  detectHint,
   merchantKey,
   type BankHint,
   type BankInbox,
@@ -49,6 +51,8 @@ export async function storeBankTransactions(
   familyId: string,
   connectionId: string,
   fetched: Array<{ source: "account" | "card"; from: string; rows: BankTransactionInput[] }>,
+  /** arquivo é só um pedaço do extrato: o que falta nele não foi apagado pelo banco */
+  partial = false,
 ) {
   const all = fetched.flatMap((f) => f.rows);
   const ids = new Set(all.map((r) => r.externalId));
@@ -62,7 +66,7 @@ export async function storeBankTransactions(
   const fresh = all.filter((r) => !known.has(r.externalId));
 
   const gone: string[] = [];
-  for (const s of stored) {
+  for (const s of partial ? [] : stored) {
     const from = fetched.find((f) => f.source === s.source)?.from;
     if (ids.has(s.external_id) || !from || s.tx_date < from) continue;
     // a compra pendente pode voltar com outro código quando a fatura fecha: continua a mesma
@@ -120,6 +124,80 @@ export async function storeBankTransactions(
   }
 }
 
+/** Guarda para revisão o que veio de um arquivo. Devolve quantos entraram e quantos são antigos. */
+export async function importBankFile(data: {
+  familyId: string;
+  userId: string;
+  institution: string;
+  source: "account" | "card";
+  rows: BankFileRow[];
+}) {
+  const { familyId, userId, institution, source } = data;
+  const today = todayISO();
+  const cutoff = (await getCutoffs(familyId))[source === "card" ? "credit" : "cash"];
+  // sem conferência, vale tudo o que cabe no limite de dias
+  const from = importStart(cutoff, addDays(today, -MAX_DAYS), today);
+  const recent = withFileIds(data.rows, source).filter((r) => r.date >= from && r.date <= today);
+  const rows = recent.map((r): BankTransactionInput => ({
+    externalId: r.externalId,
+    source,
+    direction: r.direction,
+    date: r.date,
+    description: r.description,
+    bankCategory: null,
+    amount: r.amount,
+    pending: false,
+    hint: detectHint({ ...r, source, bankCategory: null, operationType: null, samePerson: false }),
+    installment: source === "card" && r.direction === "out" ? readInstallment(r.description) : null,
+  }));
+  const added = await transaction(async (tx) => {
+    // uma origem por banco e por pessoa, para o lançamento sair em nome de quem enviou
+    await tx`select pg_advisory_xact_lock(hashtext(${familyId + userId}))`;
+    const [found] = await tx<{ id: string }[]>`
+      select id from fin_family.bank_connections
+      where family_id = ${familyId} and manual and created_by = ${userId}
+        and lower(institution) = lower(${institution})
+    `;
+    const [connection] = found
+      ? [found]
+      : await tx<{ id: string }[]>`
+          insert into fin_family.bank_connections (family_id, item_id, institution, manual, created_by)
+          values (${familyId}, gen_random_uuid(), ${institution}, true, ${userId}) returning id
+        `;
+    const count = async () =>
+      (
+        await tx<{ n: number }[]>`
+          select count(*)::int as n from fin_family.bank_transactions where connection_id = ${connection.id}
+        `
+      )[0].n;
+    const before = await count();
+    await storeBankTransactions(tx, familyId, connection.id, [{ source, from, rows }], true);
+    await tx`update fin_family.bank_connections set synced_at = now() where id = ${connection.id}`;
+    return (await count()) - before;
+  });
+  return { added, repeated: rows.length - added, old: data.rows.length - rows.length, from };
+}
+
+/** Linhas de arquivo que ainda não viraram lançamento nem foram dispensadas. */
+export async function countFileRows(familyId: string) {
+  const [row] = await sql<{ n: number }[]>`
+    select count(*)::int as n
+    from fin_family.bank_transactions b
+    join fin_family.bank_connections c on c.id = b.connection_id
+    where b.family_id = ${familyId} and c.manual and b.state = 'new'
+  `;
+  return row.n;
+}
+
+/** Descarta o que veio de arquivo e ainda não foi revisado (arquivo errado, por exemplo). */
+export async function discardFileRows(familyId: string) {
+  await sql`
+    delete from fin_family.bank_transactions b
+    using fin_family.bank_connections c
+    where c.id = b.connection_id and c.manual and b.family_id = ${familyId} and b.state = 'new'
+  `;
+}
+
 const EMPTY: BankInbox = { pending: [], matched: [], covered: 0 };
 
 /** O que veio do banco e espera revisão, já comparado com o que está no app. */
@@ -129,27 +207,35 @@ export async function getBankInbox(familyId: string): Promise<BankInbox> {
       id: string; source: BankRow["source"]; direction: BankRow["direction"]; tx_date: string;
       description: string; bank_category: string | null; amount: string; hint: BankHint | null;
       installment_number: number | null; installment_total: number | null;
-      state: BankRow["state"]; no_match: boolean;
+      state: BankRow["state"]; no_match: boolean; connection_id: string; institution: string;
     }[]
   >`
-    select id, source, direction, tx_date, description, bank_category, amount, hint,
-           installment_number, installment_total, state, no_match
-    from fin_family.bank_transactions
-    where family_id = ${familyId} and tx_date > current_date - 130
-    order by tx_date asc
+    select b.id, b.source, b.direction, b.tx_date, b.description, b.bank_category, b.amount, b.hint,
+           b.installment_number, b.installment_total, b.state, b.no_match, b.connection_id,
+           lower(c.institution) as institution
+    from fin_family.bank_transactions b
+    join fin_family.bank_connections c on c.id = b.connection_id
+    where b.family_id = ${familyId} and b.tx_date > current_date - 130
+    order by b.tx_date asc
   `;
   if (!raw.some((r) => r.state === "new")) return EMPTY;
   const since = addDays(raw[0].tx_date, -10);
   const firstMonth = addMonthsISO(monthStartOf(raw[0].tx_date), -1);
 
   const [entries, fixed, payments, cardPayments, adjustments, categories, learned, cutoff] = await Promise.all([
-    // o que veio da própria importação já tem dono e não serve para comparar
-    sql<{ id: string; type: FlowType; wallet: PayMethod; date: string; amount: string; description: string }[]>`
-      select t.id, t.type::text as type, t.wallet, t.date, t.amount, t.description
+    sql<
+      {
+        id: string; type: FlowType; wallet: PayMethod; date: string; amount: string; description: string;
+        connection_id: string | null; institution: string | null;
+      }[]
+    >`
+      select t.id, t.type::text as type, t.wallet, t.date, t.amount, t.description,
+             b.connection_id, lower(c.institution) as institution
       from fin_family.transactions t
+      left join fin_family.bank_transactions b on b.transaction_id = t.id
+      left join fin_family.bank_connections c on c.id = b.connection_id
       where t.family_id = ${familyId} and t.type in ('income', 'expense')
         and t.status = 'confirmed' and t.date >= ${since}::date
-        and not exists (select 1 from fin_family.bank_transactions b where b.transaction_id = t.id)
     `,
     listFixedItems(familyId),
     listPayments(familyId, firstMonth, addMonthsISO(currentMonthStartISO(), 1)),
@@ -178,6 +264,7 @@ export async function getBankInbox(familyId: string): Promise<BankInbox> {
   return buildBankInbox({
     rows: raw.map((r) => ({
       id: r.id,
+      origin: { connection: r.connection_id, institution: r.institution },
       source: r.source,
       direction: r.direction,
       date: r.tx_date,
@@ -192,7 +279,11 @@ export async function getBankInbox(familyId: string): Promise<BankInbox> {
       state: r.state,
       noMatch: r.no_match,
     })),
-    entries: entries.map((e) => ({ ...e, amount: Number(e.amount) })),
+    entries: entries.map((e) => ({
+      ...e,
+      amount: Number(e.amount),
+      origin: e.connection_id ? { connection: e.connection_id, institution: e.institution ?? "" } : null,
+    })),
     fixed,
     payments,
     cardPayments: cardPayments.map((p) => ({ ...p, amount: Number(p.amount) })),

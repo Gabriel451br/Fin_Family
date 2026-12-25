@@ -13,10 +13,11 @@ import {
   formatPercent,
   formatSignedPercent,
 } from "@/lib/format";
-import { ASSET_CLASS_LABELS } from "@/lib/equities";
+import { ASSET_CLASS_LABELS, groupOf, totalsOf, type EquityGroup } from "@/lib/equities";
 import type { EquitiesOverview, EquityPositionView } from "@/lib/data/equities";
 import { B3Import } from "./b3-import";
 import { TradeForm } from "./equity-forms";
+import { IncomeSection } from "./income-section";
 import { refreshQuotesAction, removeTradeAction } from "./equity-actions";
 
 type Trading = { ticker?: string; assetClass?: EquityPositionView["assetClass"]; side?: "buy" | "sell" } | null;
@@ -34,11 +35,29 @@ function Delta({ value, pct, currency }: { value: number | null; pct?: number | 
   );
 }
 
+const formatRatio = (v: number) => v.toFixed(2).replace(".", ",");
+
+const GROUP_TEXT = {
+  funds: {
+    empty: "Nenhum fundo imobiliário",
+    help: "Registre a compra pelo código (ex: HGLG11). A cotação, os rendimentos e o preço sobre o valor patrimonial aparecem sozinhos.",
+    list: "Seus fundos",
+  },
+  stocks: {
+    empty: "Nenhuma ação ou ETF",
+    help: "Registre suas compras de ações, ETFs ou BDRs. O preço médio, o resultado e os dividendos são calculados com os dados da bolsa.",
+    list: "Seus ativos",
+  },
+} as const;
+
+/** Uma aba de renda variável: fundos imobiliários ou ações, ETFs e BDRs. */
 export function EquitiesClient({
+  group,
   overview,
   currency,
   canManage,
 }: {
+  group: EquityGroup;
   overview: EquitiesOverview;
   currency: string;
   canManage: boolean;
@@ -49,8 +68,13 @@ export function EquitiesClient({
   const [error, setError] = useState<string | null>(null);
   const [refreshing, startRefresh] = useTransition();
   const open = overview.positions.find((p) => p.ticker === openTicker) ?? null;
-  const { totals, ibov } = overview;
-  const total = overview.byClass.reduce((s, c) => s + c.value, 0);
+  const { ibov } = overview;
+  const positions = overview.positions.filter((p) => groupOf(p.assetClass) === group);
+  const income = overview.income.filter((l) => l.group === group);
+  const totals = totalsOf(positions, overview.realized[group]);
+  const byClass = overview.byClass.filter((c) => groupOf(c.assetClass) === group);
+  const total = byClass.reduce((s, c) => s + c.value, 0);
+  const text = GROUP_TEXT[group];
 
   function refresh() {
     startRefresh(async () => {
@@ -90,12 +114,11 @@ export function EquitiesClient({
       </section>
       <FieldError>{error}</FieldError>
 
-      {overview.positions.length === 0 ? (
+      {positions.length === 0 ? (
         <section className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center">
-          <p className="text-sm font-semibold text-slate-900">Nenhum ativo de renda variável</p>
+          <p className="text-sm font-semibold text-slate-900">{text.empty}</p>
           <p className="mx-auto mt-1 max-w-xs text-sm text-slate-500">
-            Registre suas compras de ações, FIIs ou ETFs. O preço médio, o resultado e a variação do
-            dia são calculados com a cotação da bolsa.
+            {text.help}
           </p>
         </section>
       ) : (
@@ -121,9 +144,9 @@ export function EquitiesClient({
                 />
               )}
             </dl>
-            {overview.byClass.length > 1 && total > 0 && (
+            {byClass.length > 1 && total > 0 && (
               <p className="mt-3 text-xs text-slate-500">
-                {overview.byClass
+                {byClass
                   .map((c) => `${ASSET_CLASS_LABELS[c.assetClass]} ${formatPercent((c.value / total) * 100, 0)}`)
                   .join(" · ")}
               </p>
@@ -138,10 +161,19 @@ export function EquitiesClient({
             )}
           </section>
 
+          <IncomeSection
+            group={group}
+            lines={income}
+            positions={positions}
+            cashCheckedOn={overview.cashCheckedOn}
+            currency={currency}
+            canManage={canManage}
+          />
+
           <section>
-            <h2 className="mb-2 px-1 text-sm font-semibold text-slate-900">Ativos</h2>
+            <h2 className="mb-2 px-1 text-sm font-semibold text-slate-900">{text.list}</h2>
             <ul className="space-y-3">
-              {overview.positions.map((p) => (
+              {positions.map((p) => (
                 <li key={p.ticker}>
                   <button
                     type="button"
@@ -184,6 +216,17 @@ export function EquitiesClient({
                         </>
                       )}
                     </p>
+                    {(p.yield12 !== null || p.priceToNav !== null) && (
+                      <p className="mt-1 text-xs text-slate-600">
+                        {[
+                          p.yield12 !== null &&
+                            `${group === "funds" ? "Rendimento" : "Dividendos"} 12 meses ${formatPercent(p.yield12, 1)}`,
+                          p.priceToNav !== null && `P/VP ${formatRatio(p.priceToNav)}`,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                    )}
                   </button>
                 </li>
               ))}
@@ -196,7 +239,7 @@ export function EquitiesClient({
         <div className="grid gap-2 sm:grid-cols-2">
           <button
             type="button"
-            onClick={() => setTrading({})}
+            onClick={() => setTrading(group === "funds" ? { assetClass: "fii" } : {})}
             className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 bg-white py-3 text-sm font-medium text-slate-600 hover:bg-slate-50"
           >
             <Plus className="h-4 w-4" /> Registrar compra ou venda
@@ -212,9 +255,10 @@ export function EquitiesClient({
       )}
 
       <p className="px-1 text-xs text-slate-500">
-        Cotações da bolsa (B3) via brapi.dev e Yahoo Finance
+        Cotações e proventos via Yahoo Finance{group === "funds" ? "; valor patrimonial da CVM" : ""}
         {overview.updatedLabel ? `, atualizadas em ${overview.updatedLabel}` : ""}. Podem ter atraso
-        de alguns minutos e não são oficiais. Não inclui dividendos nem impostos sobre vendas.
+        de alguns minutos e não são oficiais. O resultado não inclui{" "}
+        {group === "funds" ? "rendimentos" : "dividendos"} nem impostos sobre vendas.
       </p>
 
       <Modal open={importing} onClose={() => setImporting(false)} title="Importar extrato da B3">
@@ -256,6 +300,58 @@ function Row({ label, value }: { label: string; value: React.ReactNode }) {
     <div className="flex items-baseline justify-between gap-3">
       <dt className="text-slate-500">{label}</dt>
       <dd className="tabular-nums text-slate-900">{value}</dd>
+    </div>
+  );
+}
+
+/** O que o ativo rendeu e, nos fundos, quanto custa em relação ao patrimônio. */
+function IncomeFacts({ position: p, currency }: { position: EquityPositionView; currency: string }) {
+  const last = p.income?.lastEvent ?? null;
+  const rows: Array<[string, string]> = [];
+  if (p.income && p.income.total > 0) {
+    rows.push(["Já rendeu para você", formatCurrency(p.income.total, currency)]);
+    if (p.unrealized !== null) {
+      rows.push(["Resultado com o que rendeu", formatBalance(p.unrealized + p.realized + p.income.total, currency)]);
+    }
+  }
+  if (p.yield12 !== null) rows.push(["Rendimento em 12 meses", formatPercent(p.yield12, 1)]);
+  if (p.yieldOnCost !== null) rows.push(["Sobre o seu preço médio", formatPercent(p.yieldOnCost, 1)]);
+  if (last) {
+    rows.push(["Último por cota", `${formatNumber(last.perShare, 4)} em ${formatDate(last.exDate)}`]);
+  }
+  if (p.facts) {
+    rows.push([`Valor patrimonial (${formatDate(p.facts.navMonth).slice(3)})`, formatCurrency(p.facts.nav, currency)]);
+  }
+  if (p.priceToNav !== null) rows.push(["Preço ÷ patrimônio (P/VP)", formatRatio(p.priceToNav)]);
+  if (p.facts?.shareholders) rows.push(["Cotistas", formatNumber(p.facts.shareholders)]);
+
+  return (
+    <div>
+      {rows.length > 0 && (
+        <dl className="divide-y divide-slate-100 rounded-xl border border-slate-200 text-sm">
+          {rows.map(([k, v]) => (
+            <div key={k} className="flex items-baseline justify-between gap-3 px-3 py-2">
+              <dt className="text-slate-500">{k}</dt>
+              <dd className="shrink-0 font-medium tabular-nums text-slate-900">{v}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {p.priceToNav !== null && (
+        <p className="mt-2 text-xs text-slate-500">
+          P/VP abaixo de 1: a cota custa menos que o patrimônio dela. Não diz sozinho se é bom negócio.
+        </p>
+      )}
+      {p.assetClass === "fii" && (
+        <a
+          href={`https://www.fundsexplorer.com.br/funds/${p.ticker.toLowerCase()}`}
+          target="_blank"
+          rel="noreferrer"
+          className="mt-2 inline-block text-xs font-medium text-blue-700 hover:underline"
+        >
+          Ver {p.ticker} no Funds Explorer →
+        </a>
+      )}
     </div>
   );
 }
@@ -321,6 +417,8 @@ function PositionDetail({
         )}
       </dl>
       {p.quoteLabel && <p className="text-xs text-slate-500">Cotação de {p.quoteLabel}.</p>}
+
+      <IncomeFacts position={p} currency={currency} />
 
       {canManage && (
         <div className="grid grid-cols-2 gap-2">
