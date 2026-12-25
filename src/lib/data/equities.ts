@@ -193,6 +193,14 @@ export async function addTrades(
   });
 }
 
+/** Corrige o tipo de um ativo em todas as operações dele. */
+export async function setAssetClass(familyId: string, tickers: string[], assetClass: AssetClass) {
+  await sql`
+    update fin_family.equity_trades set asset_class = ${assetClass}
+    where family_id = ${familyId} and ticker = any(${tickers}::text[])
+  `;
+}
+
 export async function removeTrade(familyId: string, id: string) {
   await sql`delete from fin_family.equity_trades where family_id = ${familyId} and id = ${id}`;
 }

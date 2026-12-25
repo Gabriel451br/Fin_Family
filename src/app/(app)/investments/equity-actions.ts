@@ -17,7 +17,7 @@ import { refreshMarketFacts } from "@/lib/data/fund-facts";
 import { refreshApp } from "@/lib/revalidate";
 import { DATE_RE, readDate, readNote } from "@/lib/validation";
 import { normalizeTicker, validateTrades, type AssetClass } from "@/lib/equities";
-import { addTrade, addTrades, listTrades, removeTrade } from "@/lib/data/equities";
+import { addTrade, addTrades, listTrades, removeTrade, setAssetClass } from "@/lib/data/equities";
 import { IBOV, refreshQuotes } from "@/lib/data/quotes";
 
 const CLASSES: AssetClass[] = ["acao", "fii", "etf", "bdr", "outro"];
@@ -72,6 +72,21 @@ export async function addTradeAction(formData: FormData): Promise<ActionResult> 
     }
 
     await addTrade(member.family_id, user.id, trade);
+  } catch (err) {
+    return actionError(err);
+  }
+  refreshApp();
+  return { ok: true };
+}
+
+/** Muda o tipo (FII, ETF, ação...) de um ou mais ativos já registrados. */
+export async function setAssetClassAction(tickers: string[], assetClass: AssetClass): Promise<ActionResult> {
+  const { member } = await requireCurrentMember();
+  try {
+    requirePermission(member, "manage_accounts");
+    if (!CLASSES.includes(assetClass)) throw new Error("Escolha o tipo do ativo.");
+    if (!Array.isArray(tickers) || tickers.length > 200) throw new Error("Ativo inválido.");
+    await setAssetClass(member.family_id, tickers.map((t) => normalizeTicker(String(t))), assetClass);
   } catch (err) {
     return actionError(err);
   }

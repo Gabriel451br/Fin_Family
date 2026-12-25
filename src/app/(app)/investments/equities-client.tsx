@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { FileSpreadsheet, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
-import { FieldError } from "@/components/ui/field";
+import { FieldError, Select } from "@/components/ui/field";
 import { cn } from "@/lib/cn";
 import {
   formatBalance,
@@ -13,12 +13,19 @@ import {
   formatPercent,
   formatSignedPercent,
 } from "@/lib/format";
-import { ASSET_CLASS_LABELS, groupOf, totalsOf, type EquityGroup } from "@/lib/equities";
+import {
+  ASSET_CLASS_LABELS,
+  groupOf,
+  isEtfName,
+  totalsOf,
+  type AssetClass,
+  type EquityGroup,
+} from "@/lib/equities";
 import type { EquitiesOverview, EquityPositionView } from "@/lib/data/equities";
 import { B3Import } from "./b3-import";
 import { TradeForm } from "./equity-forms";
 import { IncomeSection } from "./income-section";
-import { refreshQuotesAction, removeTradeAction } from "./equity-actions";
+import { refreshQuotesAction, removeTradeAction, setAssetClassAction } from "./equity-actions";
 
 type Trading = { ticker?: string; assetClass?: EquityPositionView["assetClass"]; side?: "buy" | "sell" } | null;
 
@@ -69,6 +76,9 @@ export function EquitiesClient({
   const [refreshing, startRefresh] = useTransition();
   const open = overview.positions.find((p) => p.ticker === openTicker) ?? null;
   const { ibov } = overview;
+  const wrongType = overview.positions
+    .filter((p) => p.assetClass === "fii" && isEtfName(p.name))
+    .map((p) => p.ticker);
   const positions = overview.positions.filter((p) => groupOf(p.assetClass) === group);
   const income = overview.income.filter((l) => l.group === group);
   const totals = totalsOf(positions, overview.realized[group]);
@@ -113,6 +123,8 @@ export function EquitiesClient({
         </button>
       </section>
       <FieldError>{error}</FieldError>
+
+      {canManage && wrongType.length > 0 && <WrongTypeNotice tickers={wrongType} />}
 
       {positions.length === 0 ? (
         <section className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center">
@@ -304,6 +316,30 @@ function Row({ label, value }: { label: string; value: React.ReactNode }) {
   );
 }
 
+/** Ativos registrados como FII que a bolsa lista como ETF. Só muda se a pessoa tocar. */
+function WrongTypeNotice({ tickers }: { tickers: string[] }) {
+  const [error, setError] = useState<string | null>(null);
+  const [saving, start] = useTransition();
+  const many = tickers.length > 1;
+  return (
+    <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+      <p>
+        <strong>{tickers.join(", ")}</strong> {many ? "estão como FII, mas são ETFs" : "está como FII, mas é um ETF"}{" "}
+        na bolsa.
+      </p>
+      <button
+        type="button"
+        disabled={saving}
+        onClick={() => start(async () => setError((await setAssetClassAction(tickers, "etf")).error ?? null))}
+        className="mt-2 font-medium underline disabled:opacity-50"
+      >
+        {saving ? "Mudando..." : "Mudar para ETF"}
+      </button>
+      <FieldError>{error}</FieldError>
+    </div>
+  );
+}
+
 /** O que o ativo rendeu e, nos fundos, quanto custa em relação ao patrimônio. */
 function IncomeFacts({ position: p, currency }: { position: EquityPositionView; currency: string }) {
   const last = p.income?.lastEvent ?? null;
@@ -377,10 +413,28 @@ function PositionDetail({
 
   return (
     <div className="space-y-4">
-      <p className="text-xs text-slate-500">
-        {ASSET_CLASS_LABELS[p.assetClass]}
-        {p.name ? ` · ${p.name}` : ""}
-      </p>
+      <div className="flex items-center justify-between gap-3">
+        <p className="min-w-0 text-xs text-slate-500">
+          {p.name ?? p.ticker}
+          {!canManage && ` · ${ASSET_CLASS_LABELS[p.assetClass]}`}
+        </p>
+        {canManage && (
+          <Select
+            aria-label="Tipo do ativo"
+            className="w-auto! shrink-0"
+            value={p.assetClass}
+            onChange={async (e) =>
+              setError((await setAssetClassAction([p.ticker], e.target.value as AssetClass)).error ?? null)
+            }
+          >
+            {(Object.keys(ASSET_CLASS_LABELS) as AssetClass[]).map((c) => (
+              <option key={c} value={c}>
+                {ASSET_CLASS_LABELS[c]}
+              </option>
+            ))}
+          </Select>
+        )}
+      </div>
 
       <dl className="divide-y divide-slate-100 rounded-xl border border-slate-200 text-sm">
         {[

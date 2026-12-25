@@ -64,10 +64,19 @@ export interface PositionValue extends Position {
   price: number | null;
 }
 
+/** ETFs mais negociados: também terminam em 11, como os FIIs. */
+const COMMON_ETFS = new Set(
+  "BOVA11 BOVV11 BRAX11 SMAL11 SMAC11 IVVB11 SPXI11 NASD11 GOLD11 HASH11 BITH11 ETHE11 DIVO11 NDIV11 ACWI11 WRLD11 XINA11 EURP11 TECK11 AUVP11 FIXA11 IMAB11 B5P211 LFTS11 IRFM11 PIBB11 ECOO11 FIND11 MATB11 ISUS11".split(" "),
+);
+
+/** O nome oficial na bolsa diz que é ETF ("fundo de índice", "classe de índice")? */
+export const isEtfName = (name: string | null) => name !== null && /(fundo|classe) de [ií]ndice|\betf\b/i.test(name);
+
 /** Sugere a classe pelo código: final 34/35/39 costuma ser BDR, 11 é FII ou ETF, o resto ação. */
 export function suggestAssetClass(ticker: string): AssetClass {
   const t = ticker.toUpperCase();
   if (/(34|35|39)$/.test(t)) return "bdr";
+  if (COMMON_ETFS.has(t)) return "etf";
   if (/11$/.test(t)) return "fii";
   return "acao";
 }
